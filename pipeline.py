@@ -189,7 +189,8 @@ def worker_translate(in_queue: queue.Queue[Transcript | AudioStreamEnded], trans
                     cache[cache_key] = text
                     if len(cache) > cache_size:
                         cache.popitem(last=False)
-            if isinstance(in_queue, PendingQueue) and in_queue.expired(transcript):
+            if (not transcript.meta.is_final and isinstance(in_queue, PendingQueue)
+                    and in_queue.expired(transcript)):
                 in_queue.report_drop(transcript, "expired_after_inference")
                 continue
             if text and not stop.is_set() and is_current(transcript.meta):

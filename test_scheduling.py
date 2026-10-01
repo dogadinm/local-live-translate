@@ -182,7 +182,7 @@ class SchedulingTests(unittest.TestCase):
     def test_expensive_result_past_deadline_is_not_shown(self):
         clock = [100]
         work, dropped = self.make_queue(clock=lambda: clock[0])
-        work.put(message(final=True))
+        work.put(message(final=False))
         work.put(AudioStreamEnded("s", source_finished=True))
         output = []
 
@@ -193,6 +193,37 @@ class SchedulingTests(unittest.TestCase):
         worker_translate(work, SimpleNamespace(translate=translate), SimpleNamespace(update=output.append), threading.Event())
         self.assertEqual(output, [])
         self.assertEqual(dropped[-1][1], "expired_after_inference")
+
+    def test_ready_final_survives_deadline_crossed_during_translation(self):
+        clock = [100]
+        work, dropped = self.make_queue(clock=lambda: clock[0])
+        work.put(message(final=True))
+        work.put(AudioStreamEnded("s", source_finished=True))
+        output = []
+
+        def translate(*args):
+            clock[0] = 110
+            return "late but useful"
+
+        worker_translate(work, SimpleNamespace(translate=translate), SimpleNamespace(update=output.append), threading.Event())
+        self.assertEqual([event.text for event in output], ["late but useful"])
+        self.assertEqual(dropped, [])
+
+    def test_ui_shows_late_final_but_does_not_replace_newer_phrase(self):
+        overlay = SubtitleOverlay.__new__(SubtitleOverlay)
+        overlay._queue = queue.Queue()
+        overlay.is_current = lambda meta: True
+        overlay.max_display_lag = 8
+        shown = []
+        overlay.text_label = SimpleNamespace(config=lambda **kw: shown.append(kw["text"]))
+        overlay.root = SimpleNamespace(after=lambda *args: None)
+        # These timestamps are deliberately well past the live deadline.
+        for event, text in [(message(), "expired draft"), (message(revision=2, final=True), "late final"),
+                            (message(phrase=2, final=True), "next final"),
+                            (message(revision=3, final=True), "obsolete final")]:
+            overlay.update(Translation(event.meta, "source", text, "en", "ru"))
+        overlay._poll()
+        self.assertEqual(shown, ["late final", "next final"])
 
     def test_ui_rejects_late_revisions_and_previous_phrases(self):
         overlay = SubtitleOverlay.__new__(SubtitleOverlay)

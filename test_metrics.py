@@ -112,7 +112,7 @@ class MetricsTests(unittest.TestCase):
         app = ApplicationController(source, overlay,
             lambda: SimpleNamespace(transcribe=lambda *args, **kwargs: RecognitionResult("hello", "en", "en")),
             lambda: SimpleNamespace(translate=lambda *args: "translation"),
-            ProcessingSettings("en", "ru"), metrics=recorder)
+            ProcessingSettings("en", "ru"), metrics=recorder, warmup=False)
         self.addCleanup(app.stop)
         app.start()
         self.assertTrue(finished.wait(2))

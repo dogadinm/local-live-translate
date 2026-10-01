@@ -19,7 +19,8 @@ class ApplicationController:
                  recognizer_factory: Callable[[], Recognizer],
                  translator_factory: Callable[[], TextTranslator],
                  settings: ProcessingSettings = ProcessingSettings(), metrics=None,
-                 queue_policy: QueuePolicy = QueuePolicy()):
+                 queue_policy: QueuePolicy = QueuePolicy(), warmup: bool = True):
+        self.warmup = warmup
         self.queue_policy = queue_policy
         self.metrics = metrics
         self.source = source
@@ -40,7 +41,8 @@ class ApplicationController:
         overlay.metrics = metrics
         overlay.max_display_lag = queue_policy.max_lag_s
         if metrics:
-            metrics.add_metadata(queue_policy=asdict(queue_policy), scheduler="bounded-v1")
+            metrics.add_metadata(queue_policy=asdict(queue_policy), scheduler="bounded-v2",
+                                 warmup="pre-capture-v1" if warmup else "none; first inference included")
 
     def get_settings(self) -> ProcessingSettings:
         with self._settings_lock:
@@ -118,6 +120,23 @@ class ApplicationController:
             translator = self._translator_factory()
         if self._stop.is_set():
             return
+        if self.warmup:
+            settings = self.get_settings()
+            if self.metrics:
+                self.metrics.add_metadata(warmup_settings=asdict(settings))
+            for label, stage, engine in (("speech recognition", "warmup_recognition", recognizer),
+                                         ("translation", "warmup_translation", translator)):
+                if self._stop.is_set():
+                    return
+                self._status(f"Warming up {label}…")
+                try:
+                    with self.metrics.measure(stage) if self.metrics else nullcontext():
+                        engine.warmup(settings)
+                except Exception as exc:
+                    self._fail(f"Warmup ({label})", exc)
+                    return
+            if self._stop.is_set():
+                return
         def pending(stage):
             return PendingQueue(self.queue_policy.max_pending, self.queue_policy.max_lag_s,
                                 on_drop=lambda event, reason: self._dropped(stage, event, reason))

@@ -20,6 +20,8 @@ def compare(before, after):
             lines.append("WARNING: language settings changed during a run.")
             break
     rows = [("Whisper calls", "counts", "recognition_calls", None),
+            ("Whisper warmup (s)", "stats", "warmup_recognition_s", "median"),
+            ("Translation warmup (s)", "stats", "warmup_translation_s", "median"),
             ("NLLB inference calls", "counts", "nllb_calls", None),
             ("Translation requests", "counts", "translation_calls", None),
             ("Reused translations", "counts", "translation_cache_hits", None),

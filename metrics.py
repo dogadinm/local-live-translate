@@ -65,7 +65,7 @@ def run_metadata(args):
             "audio_file": args.audio_file, "audio_sha256": fingerprint,
             "out_device": args.out_device, "python": platform.python_version(),
             "platform": platform.platform(), "packages": packages,
-            "warmup": "none; first inference included", "realtime": True}
+            "warmup": "pre-capture-v1", "realtime": True}
 
 
 class Metrics:
@@ -225,7 +225,7 @@ class Metrics:
                    "counts": dict(self._counts),
                    "finals_not_displayed": len(self._finals - self._shown_finals),
                    "stats": {name: distribution(values) for name, values in self._samples.items()},
-                   "notes": ["No automatic warmup; first inference included.",
+                   "notes": ["Warmup policy is recorded in metadata; warmup_* timings are separate from processing.",
                              "Display time is Tk label update, not physical screen presentation.",
                              "CPU percent uses one core as 100%; may exceed 100%.",
                              "RAM and queue sizes sampled every 0.5s; brief peaks may be missed.",

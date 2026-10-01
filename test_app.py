@@ -65,7 +65,7 @@ class ControllerTests(unittest.TestCase):
         recognizer = recognizer or SimpleNamespace(transcribe=lambda *args, **kwargs: RecognitionResult("hello", "en", "en"))
         translator = translator or SimpleNamespace(translate=lambda text, src, tgt: "translated")
         app = ApplicationController(source, overlay, lambda: recognizer, lambda: translator,
-                                    ProcessingSettings(source_language="en", target_language="cs"))
+                                    ProcessingSettings(source_language="en", target_language="cs"), warmup=False)
         self.addCleanup(app.stop)
         return app, source, overlay
 
