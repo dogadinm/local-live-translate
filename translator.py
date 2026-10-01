@@ -33,7 +33,18 @@ class Translator:
         )
         # NllbTokenizer works without torch (pure sentencepiece)
         self.tokenizer = NllbTokenizer.from_pretrained(str(model_dir))
+
+    def warmup(self, settings) -> None:
+        # Always choose different languages so the model is actually executed.
+        source, text = (("cs", "Dobrý den.") if settings.target_language == "en"
+                        else ("en", "Hello, this is a short test."))
+        self._translate(text, source, settings.target_language, metric_stage="warmup_nllb")
+
     def translate(self, text: str, src_iso: str | None, tgt_iso: str) -> str:
+        return self._translate(text, src_iso, tgt_iso)
+
+    def _translate(self, text: str, src_iso: str | None, tgt_iso: str,
+                   metric_stage: str = "nllb") -> str:
         """Translate using an explicit target belonging to this job."""
         if flores(tgt_iso) is None:
             raise ValueError(f"Unsupported target language: {tgt_iso}")
@@ -51,7 +62,7 @@ class Translator:
         tokens = [src] + self.tokenizer.convert_ids_to_tokens(ids) + ["</s>"]
 
         metrics = getattr(self, "metrics", None)
-        with metrics.measure("nllb") if metrics else nullcontext():
+        with metrics.measure(metric_stage) if metrics else nullcontext():
             result = self.translator.translate_batch(
                 [tokens],
                 target_prefix=[[tgt]],

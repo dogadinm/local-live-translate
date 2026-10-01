@@ -28,6 +28,16 @@ class Transcriber:
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
         self._can_translate = _can_translate(model_size)
 
+    def warmup(self, settings: ProcessingSettings) -> None:
+        """Exercise decoding without VAD first, then initialize the final/VAD path.
+
+        Consume results through transcribe(), including its lazy generator.
+        Synthetic audio and any generated text never enter the subtitle pipeline.
+        """
+        audio = np.zeros(16000, dtype=np.float32)
+        self.transcribe(audio, partial=True, settings=settings)
+        self.transcribe(audio, partial=False, settings=settings)
+
     def transcribe(self, audio: np.ndarray, partial: bool = False, *,
                    settings: ProcessingSettings) -> RecognitionResult:
         task = ("translate" if settings.target_language == "en" and self._can_translate

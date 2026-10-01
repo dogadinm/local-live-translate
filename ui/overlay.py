@@ -176,7 +176,8 @@ class SubtitleOverlay:
                         if self.metrics:
                             self.metrics.count("display_obsolete_revision")
                         continue
-                    if self.max_display_lag is not None and time.monotonic() - event.meta.ended_at > self.max_display_lag:
+                    if (not event.meta.is_final and self.max_display_lag is not None
+                            and time.monotonic() - event.meta.ended_at > self.max_display_lag):
                         if self.metrics:
                             self.metrics.discard("display", event, "expired")
                         continue
