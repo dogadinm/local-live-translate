@@ -1,16 +1,11 @@
-"""Capture from sound devices, via SoundCard (WASAPI / PulseAudio / CoreAudio).
+"""Capture driver built on the SoundCard library.
 
-Two kinds of source, both producing the same AudioChunk stream:
+SoundCard has its own backends: WASAPI on Windows (loopback of outputs),
+PulseAudio on Linux (monitors of outputs) and CoreAudio on macOS (inputs
+only, no loopback). Which platforms use this driver is decided in
+capture/__init__.py, not here.
 
-SystemAudioSource  what the computer plays (loopback of an output device).
-                   Windows: WASAPI loopback. Linux: the PulseAudio/PipeWire
-                   monitor of the output. macOS has no loopback API in
-                   SoundCard: install a virtual device (e.g. BlackHole) and
-                   use InputDeviceSource, or add a ScreenCaptureKit source.
-InputDeviceSource  a microphone or a virtual device (BlackHole, VB-CABLE,
-                   a Pulse monitor). Works on every platform.
-
-Both follow the system default device unless pinned, and reopen as a new
+Sources follow the system default device unless pinned, and reopen as a new
 stream (new stream_id) after a device change or an error.
 """
 import sys
@@ -20,26 +15,16 @@ from uuid import uuid4
 
 import numpy as np
 
-from ..events import SAMPLE_RATE, AudioChunk, AudioStreamEnded
-from .sources import BLOCK, _ThreadedSource
+from ...events import SAMPLE_RATE, AudioChunk, AudioStreamEnded
+from ..base import BLOCK, ThreadedSource
+from . import DeviceList
 
 DEVICE_CHECK_S = 2.0
 RETRY_S = 2.0
+_TECHNOLOGY = {"win32": "WASAPI", "linux": "PulseAudio", "darwin": "CoreAudio"}
 
 
-def system_audio_support() -> tuple[bool, str]:
-    """Whether this platform can capture what the computer plays."""
-    if sys.platform == "win32":
-        return True, "WASAPI loopback"
-    if sys.platform.startswith("linux"):
-        return True, "PulseAudio/PipeWire monitor"
-    if sys.platform == "darwin":
-        return False, ("macOS has no loopback capture here yet. Install a virtual audio device "
-                       "such as BlackHole, route output to it and use --input-device BlackHole")
-    return False, f"no system audio capture for platform {sys.platform!r}"
-
-
-def _import_soundcard():
+def import_soundcard():
     """Import in the capture thread; Windows needs COM initialised there."""
     import soundcard as sc
     if sys.platform == "win32":
@@ -48,7 +33,29 @@ def _import_soundcard():
     return sc
 
 
-class _DeviceSource(_ThreadedSource):
+class Driver:
+    def __init__(self, soundcard: Callable | None = None):
+        self._soundcard = soundcard or import_soundcard
+        technology = next((v for k, v in _TECHNOLOGY.items() if sys.platform.startswith(k)), sys.platform)
+        self.name = f"{technology} via SoundCard"
+
+    def system_audio(self, device: str | None = None) -> "LoopbackSource":
+        return LoopbackSource(device, soundcard=self._soundcard)
+
+    def input_device(self, device: str | None = None) -> "InputSource":
+        return InputSource(device, soundcard=self._soundcard)
+
+    def devices(self) -> DeviceList:
+        sc = self._soundcard()
+        return DeviceList(
+            outputs=[str(s.name) for s in sc.all_speakers()],
+            default_output=str(sc.default_speaker().name),
+            inputs=[str(m.name) for m in sc.all_microphones(include_loopback=False)],
+            default_input=str(sc.default_microphone().name),
+        )
+
+
+class _DeviceSource(ThreadedSource):
     """Shared capture loop. Subclasses say which device to open."""
     kind = "device"
 
@@ -57,7 +64,7 @@ class _DeviceSource(_ThreadedSource):
         super().__init__(queue_size)
         self._pinned = device_name
         self.device_name = device_name or "..."
-        self._soundcard = soundcard or _import_soundcard
+        self._soundcard = soundcard or import_soundcard
 
     def _open(self, sc):
         """(name, recordable device) to capture now."""
@@ -100,16 +107,9 @@ class _DeviceSource(_ThreadedSource):
                 return
 
 
-class SystemAudioSource(_DeviceSource):
+class LoopbackSource(_DeviceSource):
     """What the computer plays: loopback of the default (or pinned) output."""
     kind = "system audio"
-
-    def __init__(self, device_name: str | None = None, queue_size: int = 20,
-                 soundcard: Callable | None = None, platform_support=system_audio_support):
-        supported, detail = platform_support()
-        if not supported:
-            raise RuntimeError(detail)
-        super().__init__(device_name, queue_size, soundcard)
 
     def _default_name(self, sc) -> str:
         return str(sc.default_speaker().name)
@@ -119,8 +119,8 @@ class SystemAudioSource(_DeviceSource):
         return name, sc.get_microphone(name, include_loopback=True)
 
 
-class InputDeviceSource(_DeviceSource):
-    """A microphone or a virtual device; default input unless pinned."""
+class InputSource(_DeviceSource):
+    """A microphone or a virtual device; the default input unless pinned."""
     kind = "input device"
 
     def _default_name(self, sc) -> str:
@@ -129,21 +129,3 @@ class InputDeviceSource(_DeviceSource):
     def _open(self, sc):
         name = self._pinned or self._default_name(sc)
         return name, sc.get_microphone(name, include_loopback=False)
-
-
-def list_devices(soundcard: Callable | None = None, platform_support=system_audio_support) -> None:
-    sc = (soundcard or _import_soundcard)()
-    supported, detail = platform_support()
-    print(f"System audio ({detail}):" if supported else f"System audio: unavailable. {detail}")
-    if supported:
-        default = str(sc.default_speaker().name)
-        for speaker in sc.all_speakers():
-            mark = "  <- default" if str(speaker.name) == default else ""
-            print(f"  {speaker.name}{mark}")
-        print("  use with --out-device NAME (default: follow the system default)")
-    print("\nInput devices (microphones, virtual devices):")
-    default = str(sc.default_microphone().name)
-    for microphone in sc.all_microphones(include_loopback=False):
-        mark = "  <- default" if str(microphone.name) == default else ""
-        print(f"  {microphone.name}{mark}")
-    print("  use with --input-device NAME (or --input-device default)")

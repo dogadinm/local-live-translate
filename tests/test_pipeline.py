@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from live_translate.app import App
-from live_translate.audio.sources import FileAudioSource
+from live_translate.audio.file import FileAudioSource
 from live_translate.core.pipeline import PhrasePipeline
 from live_translate.events import AudioStreamEnded, Settings
 from live_translate.profiles import PROFILES, SegmenterConfig

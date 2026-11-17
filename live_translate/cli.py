@@ -45,13 +45,13 @@ def build_profile(args):
 
 def make_source(args):
     """The one place that picks where audio comes from."""
-    from .audio.sources import FileAudioSource
     if args.audio_file:
+        from .audio.file import FileAudioSource
         return FileAudioSource(args.audio_file, realtime=not args.fast)
-    from .audio.capture import InputDeviceSource, SystemAudioSource
+    from .audio import capture
     if args.input_device:
-        return InputDeviceSource(None if args.input_device == "default" else args.input_device)
-    return SystemAudioSource(device_name=args.out_device)
+        return capture.input_device(None if args.input_device == "default" else args.input_device)
+    return capture.system_audio(args.out_device)
 
 
 def make_recognizer(profile):
@@ -78,8 +78,8 @@ def main(argv=None):
             stream.reconfigure(errors="replace")
     args = parse_args(argv)
     if args.list_devices:
-        from .audio.capture import list_devices
-        list_devices()
+        from .audio.capture import print_devices
+        print_devices()
         return 0
     for name, code in (("--tgt", args.tgt), ("--src", args.src)):
         if code and flores(code) is None:

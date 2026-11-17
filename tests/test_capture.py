@@ -1,4 +1,4 @@
-"""Device capture with a fake SoundCard module: no audio hardware is opened."""
+"""Device capture: the factory and the SoundCard driver (fake SoundCard, no hardware)."""
 import contextlib
 import io
 import unittest
@@ -8,7 +8,9 @@ from unittest.mock import patch
 import numpy as np
 
 from live_translate.audio import capture
-from live_translate.audio.capture import InputDeviceSource, SystemAudioSource, list_devices
+from live_translate.audio.capture import UnsupportedPlatform, driver_for, print_devices
+from live_translate.audio.capture import soundcard_driver
+from live_translate.audio.capture.soundcard_driver import Driver, InputSource, LoopbackSource
 from live_translate.cli import make_source, parse_args
 from live_translate.events import AudioChunk, AudioStreamEnded
 
@@ -57,51 +59,48 @@ def take(source, n, timeout=2):
     return [source.queue.get(timeout=timeout) for _ in range(n)]
 
 
-SUPPORTED = lambda: (True, "test loopback")
+class SoundCardDriverTests(unittest.TestCase):
+    def setUp(self):
+        self.sc = FakeSoundCard()
+        self.driver = Driver(soundcard=lambda: self.sc)
 
-
-class CaptureTests(unittest.TestCase):
-    def test_system_audio_opens_loopback_of_default_output(self):
-        sc = FakeSoundCard()
-        source = SystemAudioSource(soundcard=lambda: sc, platform_support=SUPPORTED)
+    def test_system_audio_is_loopback_of_default_output(self):
+        source = self.driver.system_audio(None)
         source.start()
         chunks = take(source, 3)
         source.stop()
-        self.assertEqual(sc.opened[0], ("Speakers", True))
+        self.assertEqual(self.sc.opened[0], ("Speakers", True))
         self.assertTrue(all(isinstance(c, AudioChunk) for c in chunks))
         self.assertEqual({c.stream_id for c in chunks}, {chunks[0].stream_id})
         self.assertEqual(chunks[0].samples.dtype, np.float32)
         self.assertEqual(chunks[0].samples.shape, (1600,))  # stereo mixed to mono
         self.assertAlmostEqual(chunks[1].started_at - chunks[0].started_at, 0.1)
 
-    def test_input_device_pinned_opens_without_loopback(self):
-        sc = FakeSoundCard()
-        source = InputDeviceSource("BlackHole 2ch", soundcard=lambda: sc)
+    def test_pinned_input_device_opens_without_loopback(self):
+        source = self.driver.input_device("BlackHole 2ch")
         source.start()
         take(source, 1)
         source.stop()
-        self.assertEqual(sc.opened[0], ("BlackHole 2ch", False))
+        self.assertEqual(self.sc.opened[0], ("BlackHole 2ch", False))
 
     def test_default_device_change_starts_a_new_stream(self):
-        sc = FakeSoundCard()
-        with patch.object(capture, "DEVICE_CHECK_S", 0.0):
-            source = SystemAudioSource(soundcard=lambda: sc, platform_support=SUPPORTED)
+        with patch.object(soundcard_driver, "DEVICE_CHECK_S", 0.0):
+            source = self.driver.system_audio(None)
             source.start()
             first = take(source, 1)[0]
-            sc.default_out = "Headphones"
+            self.sc.default_out = "Headphones"
             events = []
             while not any(isinstance(e, AudioChunk) and e.stream_id != first.stream_id for e in events):
                 events.append(source.queue.get(timeout=2))
             source.stop()
         boundary = next(e for e in events if isinstance(e, AudioStreamEnded))
         self.assertEqual((boundary.stream_id, boundary.reason), (first.stream_id, "device_changed"))
-        self.assertIn(("Headphones", True), sc.opened)
+        self.assertIn(("Headphones", True), self.sc.opened)
 
     def test_open_error_is_reported_then_retried(self):
-        sc = FakeSoundCard()
-        sc.fail_open = 1
-        with patch.object(capture, "RETRY_S", 0.01):
-            source = InputDeviceSource(soundcard=lambda: sc)
+        self.sc.fail_open = 1
+        with patch.object(soundcard_driver, "RETRY_S", 0.01):
+            source = self.driver.input_device(None)
             source.start()
             error, chunk = take(source, 2)
             source.stop()
@@ -111,28 +110,54 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("device busy", error.error)
         self.assertIsInstance(chunk, AudioChunk)
 
-    def test_unsupported_platform_explains_the_alternative(self):
-        with patch.object(capture.sys, "platform", "darwin"):
-            supported, detail = capture.system_audio_support()
-            self.assertFalse(supported)
-            self.assertIn("--input-device", detail)
-            with self.assertRaises(RuntimeError):
-                SystemAudioSource(soundcard=FakeSoundCard)
+    def test_device_listing(self):
+        listing = self.driver.devices()
+        self.assertEqual(listing.outputs, ["Speakers", "Headphones"])
+        self.assertEqual((listing.default_output, listing.default_input), ("Speakers", "Mic"))
 
-    def test_list_devices_shows_outputs_and_inputs(self):
+
+class FactoryTests(unittest.TestCase):
+    """Which driver serves which platform; no device is opened."""
+
+    def test_windows_and_linux_use_soundcard_for_everything(self):
+        for platform in ("win32", "linux"):
+            self.assertIsInstance(driver_for("system_audio", platform), Driver)
+            self.assertIsInstance(driver_for("input_device", platform), Driver)
+        self.assertIsInstance(capture.system_audio("Speakers", platform="win32"), LoopbackSource)
+        self.assertIsInstance(capture.input_device(None, platform="linux"), InputSource)
+
+    def test_macos_has_inputs_but_no_system_audio_yet(self):
+        self.assertIsInstance(capture.input_device("BlackHole 2ch", platform="darwin"), InputSource)
+        with self.assertRaises(UnsupportedPlatform) as raised:
+            capture.system_audio(platform="darwin")
+        self.assertIn("--input-device", str(raised.exception))
+
+    def test_unknown_platform_is_explicit(self):
+        with self.assertRaises(UnsupportedPlatform):
+            driver_for("input_device", "plan9")
+
+    def test_print_devices_on_macos_lists_inputs_only(self):
+        sc = FakeSoundCard()
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            list_devices(soundcard=FakeSoundCard, platform_support=SUPPORTED)
+        with patch.object(soundcard_driver, "import_soundcard", lambda: sc), contextlib.redirect_stdout(out):
+            print_devices(platform="darwin")
         text = out.getvalue()
-        self.assertIn("Speakers  <- default", text)
+        self.assertIn("System audio: unavailable", text)
         self.assertIn("BlackHole 2ch", text)
-        self.assertIn("--input-device", text)
+
+    def test_print_devices_on_windows_lists_both(self):
+        sc = FakeSoundCard()
+        out = io.StringIO()
+        with patch.object(soundcard_driver, "import_soundcard", lambda: sc), contextlib.redirect_stdout(out):
+            print_devices(platform="win32")
+        self.assertIn("Speakers  <- default", out.getvalue())
+        self.assertIn("Mic  <- default", out.getvalue())
 
 
 class CliSourceTests(unittest.TestCase):
     def test_input_device_default_follows_system_default(self):
         source = make_source(parse_args(["--input-device", "default"]))
-        self.assertIsInstance(source, InputDeviceSource)
+        self.assertIsInstance(source, InputSource)
         self.assertIsNone(source._pinned)
         self.assertEqual(make_source(parse_args(["--input-device", "Mic"]))._pinned, "Mic")
 

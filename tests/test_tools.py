@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from live_translate.audio.sources import FileAudioSource
+from live_translate.audio.file import FileAudioSource
 from live_translate.events import AudioChunk, AudioStreamEnded
 from live_translate.profiles import PROFILES, with_overrides
 from tools.evaluate import chrf, wer, words

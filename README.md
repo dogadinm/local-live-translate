@@ -116,7 +116,8 @@ live_translate/
   profiles.py      hardware profiles and --set overrides
   app.py, cli.py   lifecycle and command line
   core/            scheduler.py (who runs what next), pipeline.py (the stages)
-  audio/           sources (file), capture (system audio, input devices), vad (Silero), segmenter
+  audio/           base.py (AudioSource: the single entrance), file.py (WAV),
+                   capture/ (sound-device drivers), vad.py (Silero), segmenter.py
   asr/             whisper.py
   mt/              nllb.py, opus.py
   text/            agreement.py (confirm words), sentences.py (sentence boundaries)
@@ -145,12 +146,26 @@ use only.** Silero VAD: MIT.
 
 Developed and measured on **Windows + NVIDIA**. Everything platform-specific
 sits behind an interface, so another platform means adding an
-implementation, not changing the pipeline:
+implementation, not changing the pipeline.
+
+Audio follows "one entrance, a driver per technology":
+
+```
+AudioSource (audio/base.py)          what the pipeline sees
+  ├─ FileAudioSource (audio/file.py)   same everywhere
+  └─ audio/capture/                     sound devices
+       __init__.py          tables: platform -> driver; system_audio(), input_device()
+       soundcard_driver.py  WASAPI (Windows), PulseAudio (Linux), CoreAudio inputs (macOS)
+       <new>_driver.py      e.g. screencapturekit_driver.py for macOS system audio
+```
+
+A new driver is a module with a `Driver` class (`system_audio`,
+`input_device`, `devices`) plus one line in the table; nothing else changes.
 
 | Part | Where | Windows | Linux | macOS |
 |---|---|---|---|---|
-| System audio | `audio/capture.py` | ✅ WASAPI loopback | written, untested (Pulse/PipeWire monitor) | ❌ use `--input-device` with BlackHole; a ScreenCaptureKit source would go here |
-| Microphone / virtual device | `audio/capture.py` | ✅ | written, untested | written, untested |
+| System audio | `audio/capture/` | ✅ WASAPI loopback | via SoundCard driver, untested | ❌ no driver yet: use `--input-device` with BlackHole |
+| Microphone / virtual device | `audio/capture/` | ✅ | via SoundCard driver, untested | via SoundCard driver, untested |
 | Recognition, translation | `asr/`, `mt/` via `devices.py` | ✅ CUDA, CPU | CUDA, CPU (untested) | CPU only with CTranslate2; Metal needs a whisper.cpp / llama.cpp backend |
 | Subtitle window | `ui/overlay.py` (Tk) | ✅ | untested | untested |
 | Memory metrics | `metrics/recorder.py` | current | current (/proc) | peak (recorded as such) |

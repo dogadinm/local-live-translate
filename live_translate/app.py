@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from .asr.base import Recognizer
-from .audio.sources import AudioSource
+from .audio.base import AudioSource
 from .core.pipeline import BasePipeline, create_pipeline
 from .events import AudioStreamEnded, Settings, Subtitle
 from .languages import flores
