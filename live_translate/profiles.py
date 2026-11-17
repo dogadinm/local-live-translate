@@ -35,10 +35,38 @@ class SegmenterConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class StreamConfig:
+    """mode=stream: re-read a growing buffer, confirm words, translate sentences.
+
+    VAD thresholds, pre-roll and min_speech_ms come from SegmenterConfig.
+    """
+    update_ms: int = 1000         # re-recognise the buffer this often while speech goes on
+    min_update_ms: int = 1000     # first pass after this much speech
+    silence_ms: int = 600         # pause that ends an utterance: everything heard is final
+    max_buffer_ms: int = 15000    # longer: drop audio up to the last confirmed word
+    force_commit_ms: int = 20000  # longer with nothing confirmed: take the pass as final
+    min_sentence_words: int = 3   # shorter sentences join the next one
+    max_sentence_words: int = 30  # longer runs are cut (after a comma if possible)
+    prompt_chars: int = 200       # confirmed text before the buffer, as Whisper prompt
+
+    def __post_init__(self):
+        if min(self.update_ms, self.min_update_ms, self.silence_ms) <= 0:
+            raise ValueError("Stream durations must be positive")
+        if not self.update_ms <= self.max_buffer_ms < self.force_commit_ms:
+            raise ValueError("Need update_ms <= max_buffer_ms < force_commit_ms")
+        if not 1 <= self.min_sentence_words <= self.max_sentence_words:
+            raise ValueError("Need 1 <= min_sentence_words <= max_sentence_words")
+        if self.prompt_chars < 0:
+            raise ValueError("prompt_chars must not be negative")
+
+
+@dataclass(frozen=True, slots=True)
 class Profile:
     name: str
+    mode: str = "phrases"               # phrases | stream
     vad: str = "silero"                 # silero | energy
     segmenter: SegmenterConfig = field(default_factory=SegmenterConfig)
+    stream: StreamConfig = field(default_factory=StreamConfig)
 
     asr: str = "whisper"
     asr_model: str = "large-v3-turbo"
@@ -57,10 +85,12 @@ class Profile:
     mt_cpu_threads: int = 4
 
     translate_drafts: bool = True       # False: drafts show the recognised text
-    max_final_lag_s: float = 10.0       # finals older than this are skipped
-    max_draft_age_s: float = 1.5        # drafts older than this are skipped
+    max_final_lag_s: float = 10.0       # finals that waited this long in the queue are skipped
+    max_draft_age_s: float = 1.5        # drafts whose audio is this old are skipped
 
     def __post_init__(self):
+        if self.mode not in ("phrases", "stream"):
+            raise ValueError(f"Unknown mode {self.mode!r}")
         if self.vad not in ("silero", "energy"):
             raise ValueError(f"Unknown VAD {self.vad!r}")
         if self.mt not in ("nllb", "opus"):
@@ -72,12 +102,17 @@ class Profile:
 
 
 PROFILES = {
-    # RTX-class GPU: the large model, frequent drafts, drafts translated too.
-    "desktop-gpu": Profile(name="desktop-gpu"),
+    # RTX-class GPU: the large model in stream mode, drafts translated too.
+    # Measured on benchmark.wav vs phrases: WER 2.8% -> 2.1%, chrF +0.8,
+    # model time 36% -> 31%, final shown ~1.7 s after the sentence ends.
+    "desktop-gpu": Profile(name="desktop-gpu", mode="stream"),
     # No usable GPU: a small Whisper, fewer drafts, drafts not translated.
-    # A starting point to measure, not a tuned configuration yet.
+    # Phrases, not stream, for now: on a Ryzen 7 5700X stream mode was better
+    # (WER 6.4% -> 5.3%, chrF 52.6 -> 56.3) but kept the CPU 99% busy, with
+    # finals 5.1 s late instead of 3.2 s; a weaker laptop CPU would fall
+    # behind. Revisit with a faster recogniser. A starting point, not tuned.
     "laptop-cpu": Profile(
-        name="laptop-cpu",
+        name="laptop-cpu", mode="phrases",
         segmenter=SegmenterConfig(draft_every_ms=2000, min_draft_ms=1500),
         asr_model="small", asr_device="cpu", asr_beam=1,
         mt="nllb", mt_device="cpu", mt_beam=1,

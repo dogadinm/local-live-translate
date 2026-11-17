@@ -35,5 +35,6 @@ def describe(summary: dict) -> str:
     meta = summary.get("metadata", {})
     if "profile" in meta:
         profile = meta["profile"]
-        return f"{profile['name']}: {profile['asr_model']} + {profile['mt']}, vad={profile['vad']}"
+        return (f"{profile['name']}: {profile.get('mode', 'phrases')}, "
+                f"{profile['asr_model']} + {profile['mt']}, vad={profile['vad']}")
     return f"legacy: {meta.get('whisper')} {meta.get('recognition_compute_type', '')} + nllb"

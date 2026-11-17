@@ -64,10 +64,19 @@ class Utterance:
 
 
 @dataclass(frozen=True, slots=True)
+class Word:
+    """One recognised word. Text keeps Whisper's leading space and punctuation."""
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Recognition:
     text: str
     language: str | None           # language of `text`
     detected_language: str | None  # language of the audio
+    words: tuple[Word, ...] = ()   # only when asked for; times relative to the audio start
 
 
 @dataclass(frozen=True, slots=True)

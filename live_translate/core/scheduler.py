@@ -54,7 +54,7 @@ class Scheduler:
         self._cond = threading.Condition()
         self._seq = itertools.count()
         self._running = 0
-        self._last_final_phrase = 0
+        self._last_final: dict[str, int] = {}   # stage -> newest final phrase id
         self._idle_callbacks: list[Callable[[], None]] = []
         self._closed = False
 
@@ -71,13 +71,15 @@ class Scheduler:
             if self._closed:
                 return
             self._finals[lane].append(Job(lane, stage, depth, phrase, run, self._clock(), next(self._seq)))
-            if phrase.phrase_id > self._last_final_phrase:
-                self._last_final_phrase = phrase.phrase_id
+            # A final supersedes waiting drafts of the same stage up to its id.
+            # Stages may number their work differently, so only the same stage.
+            if phrase.phrase_id > self._last_final.get(stage, 0):
+                self._last_final[stage] = phrase.phrase_id
                 for drafts in self._drafts.values():
-                    for key, job in list(drafts.items()):
-                        if job.phrase.phrase_id <= phrase.phrase_id:
-                            del drafts[key]
-                            dropped.append((job, "superseded_by_final"))
+                    job = drafts.get(stage)
+                    if job is not None and job.phrase.phrase_id <= phrase.phrase_id:
+                        del drafts[stage]
+                        dropped.append((job, "superseded_by_final"))
             self._cond.notify_all()
         self._report(dropped)
 
@@ -88,7 +90,7 @@ class Scheduler:
             if self._closed:
                 return
             job = Job(lane, stage, depth, phrase, run, self._clock(), next(self._seq))
-            if phrase.phrase_id <= self._last_final_phrase:
+            if phrase.phrase_id <= self._last_final.get(stage, 0):
                 dropped.append((job, "superseded_by_final"))
             else:
                 old = self._drafts[lane].get(stage)
@@ -184,7 +186,10 @@ class Scheduler:
     def _prune(self, lane: str, dropped: list) -> None:
         now = self._clock()
         finals = self._finals[lane]
-        expired = [job for job in finals if now - job.phrase.ended_at > self._max_final_lag]
+        # Finals: how long the job itself has waited. Measuring from the end
+        # of its audio would drop text confirmed late (stream mode) on arrival.
+        # Drafts: how old their audio is; a stale draft is worthless.
+        expired = [job for job in finals if now - job.submitted_at > self._max_final_lag]
         for job in expired:
             finals.remove(job)
             dropped.append((job, "expired"))

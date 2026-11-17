@@ -3,7 +3,7 @@ import threading
 
 import numpy as np
 
-from live_translate.events import SAMPLE_RATE, AudioChunk, Recognition
+from live_translate.events import SAMPLE_RATE, AudioChunk, Recognition, Word
 
 
 class LoudnessVad:
@@ -48,13 +48,17 @@ class FakeRecognizer:
     def warmup(self):
         pass
 
-    def recognize(self, samples, *, language, target_language, draft, prompt=None):
+    def recognize(self, samples, *, language, target_language, draft, prompt=None, words=False):
         self.calls.append({"samples": len(samples), "language": language, "target": target_language,
                            "draft": draft, "prompt": prompt})
         if self.gate is not None:
             self.gate.wait(5)
         text = self.text if isinstance(self.text, str) else self.text(len(self.calls))
-        return Recognition(text, language or self.language, language or self.language)
+        tokens = text.split()
+        step = len(samples) / SAMPLE_RATE / max(1, len(tokens))
+        word_list = tuple(Word(i * step, (i + 1) * step, " " + t) for i, t in enumerate(tokens))
+        return Recognition(text, language or self.language, language or self.language,
+                           word_list if words else ())
 
 
 class FakeTranslator:

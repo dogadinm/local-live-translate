@@ -9,7 +9,7 @@ from typing import Protocol
 
 from .asr.base import Recognizer
 from .audio.sources import AudioSource
-from .core.pipeline import Pipeline
+from .core.pipeline import BasePipeline, create_pipeline
 from .events import AudioStreamEnded, Settings, Subtitle
 from .languages import flores
 from .mt.base import Translator
@@ -46,7 +46,7 @@ class App:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
-        self.pipeline: Pipeline | None = None
+        self.pipeline: BasePipeline | None = None
         self.completed = threading.Event()
         output.on_source_change = self.set_source_language
         output.on_target_change = self.set_target_language
@@ -121,9 +121,9 @@ class App:
                 self.output.status(f"Warming up {label}…")
                 with self._measure(stage):
                     engine.warmup()
-        self.pipeline = Pipeline(self.profile, recognizer, translator, get_settings=self.settings,
-                                 on_subtitle=self._show, on_detected=self._detected,
-                                 on_finished=self._finished, metrics=self.metrics)
+        self.pipeline = create_pipeline(self.profile, recognizer, translator, get_settings=self.settings,
+                                        on_subtitle=self._show, on_detected=self._detected,
+                                        on_finished=self._finished, metrics=self.metrics)
         if self._stop.is_set():
             return
         self.output.status("Listening…")

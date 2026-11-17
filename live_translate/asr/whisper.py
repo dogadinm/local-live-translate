@@ -2,7 +2,7 @@
 import numpy as np
 
 from .. import devices
-from ..events import SAMPLE_RATE, Recognition
+from ..events import SAMPLE_RATE, Recognition, Word
 
 
 def can_translate(model: str) -> bool:
@@ -49,7 +49,7 @@ class WhisperRecognizer:
             self.recognize(silence, language="en", target_language="ru", draft=draft)
 
     def recognize(self, samples: np.ndarray, *, language: str | None, target_language: str,
-                  draft: bool, prompt: str | None = None) -> Recognition:
+                  draft: bool, prompt: str | None = None, words: bool = False) -> Recognition:
         task = "translate" if target_language == "en" and self._can_translate else "transcribe"
         segments, info = self.model.transcribe(
             samples,
@@ -61,10 +61,14 @@ class WhisperRecognizer:
             # Keep timestamp decoding: without it Whisper often stops after the
             # first sentence of a multi-sentence chunk (measured: WER 3% -> 12%).
             without_timestamps=False,
+            word_timestamps=words,
             initial_prompt=prompt or None,
         )
-        # The generator is lazy: decoding happens while joining.
+        # The generator is lazy: decoding happens while iterating.
+        segments = list(segments)
         text = " ".join(segment.text.strip() for segment in segments).strip()
+        word_list = tuple(Word(w.start, w.end, w.word) for segment in segments
+                          for w in (segment.words or ()))
         detected = language or info.language
         return Recognition(text=text, language="en" if task == "translate" else detected,
-                           detected_language=detected)
+                           detected_language=detected, words=word_list)

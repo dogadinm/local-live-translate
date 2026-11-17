@@ -45,13 +45,15 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(job.phrase.revision, 2)
         self.assertEqual(self.drops, [("asr", 1, "replaced")])
 
-    def test_final_cancels_drafts_and_rejects_late_ones(self):
+    def test_final_cancels_same_stage_drafts_and_rejects_late_ones(self):
         self.s.offer_draft("gpu", "asr", 1, phrase(1, False), lambda: None)
         self.s.offer_draft("gpu", "mt", 2, phrase(1, False), lambda: None)
         self.s.submit_final("gpu", "asr", 1, phrase(1), lambda: None)
-        self.s.offer_draft("gpu", "mt", 2, phrase(1, False, 2), lambda: None)
-        self.assertEqual(sorted(r for _, _, r in self.drops), ["superseded_by_final"] * 3)
+        self.s.offer_draft("gpu", "asr", 1, phrase(1, False, 2), lambda: None)
+        self.assertEqual(self.drops, [("asr", 1, "superseded_by_final"), ("asr", 1, "superseded_by_final")])
+        # Stages number their work independently: the mt draft survives.
         self.assertEqual(self.take(), ("asr", 1))
+        self.assertEqual(self.take(), ("mt", 1))
         self.assertIsNone(self.take())
 
     def test_expired_work_is_dropped_and_reported(self):
@@ -60,10 +62,16 @@ class SchedulerTests(unittest.TestCase):
         self.clock.now = 5
         self.assertEqual(self.take(), ("asr", 1))  # final still within its 10 s
         self.assertEqual(self.drops, [("asr", 2, "expired")])
-        self.s.submit_final("gpu", "asr", 1, phrase(3, ended_at=0), lambda: None)
-        self.clock.now = 11
+        self.s.submit_final("gpu", "asr", 1, phrase(3, ended_at=0), lambda: None)  # submitted at 5
+        self.clock.now = 16
         self.assertIsNone(self.take())
         self.assertIn(("asr", 3, "expired"), self.drops)
+
+    def test_late_confirmed_final_is_not_dropped_on_arrival(self):
+        self.clock.now = 30
+        self.s.submit_final("gpu", "mt", 2, phrase(1, ended_at=0), lambda: None)  # audio 30 s old
+        self.assertEqual(self.take(), ("mt", 1))
+        self.assertEqual(self.drops, [])
 
     def test_idle_callback_waits_for_running_and_queued_finals(self):
         fired = []

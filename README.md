@@ -21,6 +21,19 @@ Scheduler                       one worker per device (cuda / cpu)
 subtitle strip (two lines: previous phrase + current one) or console
 ```
 
+Two modes decide what gets recognised and translated as one unit
+(`--set mode=...`):
+
+- **stream**: Whisper re-reads a growing buffer about once a second and
+  returns words with timestamps. A word is confirmed once two passes in a
+  row agree on it (LocalAgreement-2). Confirmed words are assembled into
+  sentences; each sentence is translated once, and the audio up to it is
+  dropped, so the buffer stays about one sentence long. Unconfirmed words
+  are shown as a draft. A pause ends the utterance and confirms everything.
+- **phrases**: the VAD cuts audio into phrases at pauses (forced cut at
+  8 s). Each phrase is recognised and translated whole: drafts while it is
+  spoken, one final after the pause.
+
 The design choices that matter:
 
 - **One ordered queue per device instead of a queue per stage.** A GPU runs
@@ -61,11 +74,11 @@ python -m live_translate --list-devices
 
 | Flag | |
 |---|---|
-| `--profile` | `desktop-gpu` (default) or `laptop-cpu` |
+| `--profile` | `desktop-gpu` (default; stream mode) or `laptop-cpu` (phrases mode) |
 | `--set FIELD=VALUE` | Override any profile field; repeatable; nested with a dot |
 | `--src`, `--tgt` | Source (default: detect per phrase) and target language |
 | `--audio-file` | PCM16 mono 16 kHz WAV instead of system audio, paced in real time |
-| `--fast` | With `--audio-file`: as fast as possible, no drafts. For quality checks |
+| `--fast` | With `--audio-file`: as fast as possible, no drafts. Quick quality checks in phrases mode; stream mode depends on timing, measure it in real time |
 | `--headless` | No window: final subtitles go to the console |
 | `--metrics DIR` | Record timings, resources and final texts to a new directory |
 | `--out-device` | Capture a specific output device |
@@ -104,7 +117,7 @@ live_translate/
   audio/           sources (loopback, file), vad (Silero, energy), segmenter
   asr/             whisper.py
   mt/              nllb.py, opus.py
-  text/            sentence grouping before translation
+  text/            agreement.py (confirm words), sentences.py (sentence boundaries)
   ui/              overlay (Tk), console
   metrics/         run recorder, nvidia-smi sampler
 tools/             evaluate, compare_runs, convert_nllb, prepare_opus, convert_audio

@@ -149,8 +149,12 @@ class Recorder:
     def segment(self, phrase: Phrase) -> None:
         self.count("segments_final" if phrase.is_final else "segments_draft")
         if phrase.is_final:
-            with self._lock:
-                self._finals.add(phrase.phrase_id)
+            self.expect_final(phrase)
+
+    def expect_final(self, phrase: Phrase) -> None:
+        """A final subtitle with this id should reach the screen."""
+        with self._lock:
+            self._finals.add(phrase.phrase_id)
 
     def waited(self, stage: str, seconds: float) -> None:
         self.sample(stage + "_wait_s", seconds)

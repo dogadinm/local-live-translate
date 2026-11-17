@@ -10,13 +10,14 @@ import numpy as np
 
 from live_translate.app import App
 from live_translate.audio.sources import FileAudioSource
-from live_translate.core.pipeline import Pipeline
+from live_translate.core.pipeline import PhrasePipeline
 from live_translate.events import AudioStreamEnded, Settings
 from live_translate.profiles import PROFILES, SegmenterConfig
 from live_translate.ui.console import ConsoleOutput
 from tests.helpers import Collector, FakeRecognizer, FakeTranslator, LoudnessVad, chunks, silence, speech
 
-PROFILE = replace(PROFILES["desktop-gpu"], segmenter=SegmenterConfig(draft_every_ms=800, min_draft_ms=1000))
+PROFILE = replace(PROFILES["desktop-gpu"], mode="phrases",
+                  segmenter=SegmenterConfig(draft_every_ms=800, min_draft_ms=1000))
 TWO_PHRASES = np.concatenate([silence(0.5), speech(2.5), silence(1), speech(1.5), silence(1)])
 
 
@@ -27,7 +28,7 @@ class Harness:
         self.finished = threading.Event()
         self.recognizer = recognizer or FakeRecognizer()
         self.translator = translator or FakeTranslator()
-        self.pipeline = Pipeline(profile, self.recognizer, self.translator,
+        self.pipeline = PhrasePipeline(profile, self.recognizer, self.translator,
                                  get_settings=lambda: self.settings, on_subtitle=self.subtitles,
                                  on_finished=self.finished.set, make_vad=LoudnessVad, clock=lambda: 0.0)
 
@@ -155,23 +156,26 @@ class AppTests(unittest.TestCase):
     def test_headless_file_run_completes_and_records_metrics(self):
         from live_translate.metrics.recorder import Recorder
         from tools.evaluate import evaluate
-        with tempfile.TemporaryDirectory() as temp:
-            wav = Path(temp) / "a.wav"
-            write_wav(wav, TWO_PHRASES)
-            metrics = Recorder(Path(temp) / "run", {"realtime": False}, gpu=False)
-            output = ConsoleOutput()
-            profile = replace(PROFILE, vad="energy")
-            app = App(profile, FileAudioSource(wav, realtime=False), output, Settings("en", "ru"),
-                      recognizer_factory=FakeRecognizer, translator_factory=FakeTranslator, metrics=metrics)
-            thread = threading.Thread(target=app.run)
-            thread.start()
-            thread.join(10)
-            self.assertFalse(thread.is_alive())
-            self.assertTrue(app.completed.is_set())
-            result = evaluate(Path(temp) / "run", "hello world hello world", "ru:HELLO WORLD ru:HELLO WORLD")
-            self.assertEqual(result["phrases"], 2)
-            self.assertEqual(result["wer"], 0.0)
-            self.assertEqual(round(result["chrf"]), 100)
+        for mode in ("phrases", "stream"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                wav = Path(temp) / "a.wav"
+                write_wav(wav, TWO_PHRASES)
+                metrics = Recorder(Path(temp) / "run", {"realtime": False}, gpu=False)
+                output = ConsoleOutput()
+                profile = replace(PROFILE, vad="energy", mode=mode)
+                app = App(profile, FileAudioSource(wav, realtime=False), output, Settings("en", "ru"),
+                          recognizer_factory=FakeRecognizer, translator_factory=FakeTranslator,
+                          metrics=metrics)
+                thread = threading.Thread(target=app.run)
+                thread.start()
+                thread.join(10)
+                self.assertFalse(thread.is_alive())
+                self.assertTrue(app.completed.is_set())
+                result = evaluate(Path(temp) / "run", "hello world hello world",
+                                  "ru:HELLO WORLD ru:HELLO WORLD")
+                self.assertEqual(result["phrases"], 2)
+                self.assertEqual(result["wer"], 0.0)
+                self.assertEqual(round(result["chrf"]), 100)
 
     def test_settings_change_clears_output_and_bumps_version(self):
         output = ConsoleOutput()
