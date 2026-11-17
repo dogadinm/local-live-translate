@@ -82,3 +82,38 @@ class GpuParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardwareTests(unittest.TestCase):
+    def hardware(self, **available):
+        from live_translate.hardware import Accelerator, Hardware
+        used = {"cuda": True, "cpu": True}
+        return Hardware("win32", "AMD64", 8, tuple(
+            Accelerator(name, available.get(name, name == "cpu"), "test", used=used.get(name, False))
+            for name in ("cuda", "vulkan", "metal", "cpu")))
+
+    def test_cuda_picks_desktop(self):
+        from live_translate.hardware import choose_profile
+        self.assertEqual(choose_profile(self.hardware(cuda=True))[0], "desktop-gpu")
+
+    def test_no_cuda_picks_laptop_and_mentions_unused_gpu(self):
+        from live_translate.hardware import choose_profile
+        name, reason = choose_profile(self.hardware(vulkan=True))
+        self.assertEqual(name, "laptop-cpu")
+        self.assertIn("vulkan available but not used yet", reason)
+
+    def test_cli_auto_and_explicit_profiles(self):
+        from live_translate.cli import build_profile, parse_args
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            auto = build_profile(parse_args([]), detect=lambda: self.hardware())
+        self.assertEqual(auto.name, "laptop-cpu")
+        explicit = build_profile(parse_args(["--profile", "desktop-gpu"]),
+                                 detect=lambda: self.fail("must not detect"))
+        self.assertEqual(explicit.name, "desktop-gpu")
+
+    def test_probes_run_on_this_machine(self):
+        from live_translate.hardware import detect
+        hardware = detect()
+        self.assertTrue(hardware.has("cpu"))
+        self.assertEqual([a.name for a in hardware.accelerators], ["cuda", "vulkan", "metal", "cpu"])

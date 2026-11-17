@@ -5,13 +5,13 @@ next one is still being drafted. Each line updates in place, so a final that
 arrives after the next phrase's draft simply lands on its own line.
 """
 import queue
-import time
 import tkinter as tk
 from tkinter import ttk
 from collections.abc import Callable
 
 from ..events import Subtitle
 from ..languages import display, picker_items
+from .lines import SubtitleLines, display_text
 
 BG = "#000000"
 FG_FINAL = "#ffffff"
@@ -22,7 +22,6 @@ FG_ERROR = "#ff6b6b"
 FONT = "Segoe UI"
 AUTO = "Auto"
 LINES = 2
-CLEAR_AFTER_S = 8.0
 
 
 class SubtitleOverlay:
@@ -31,8 +30,7 @@ class SubtitleOverlay:
         self.on_target_change: Callable[[str], None] = lambda iso: None
         self.on_close: Callable[[], None] = lambda: None
         self._queue: queue.Queue = queue.Queue()
-        self._lines: dict[int, Subtitle] = {}
-        self._last_update = 0.0
+        self._lines = SubtitleLines(LINES)
         self._closed = False
         self._items = picker_items()
         self._by_label = {label: iso for iso, label in self._items}
@@ -149,10 +147,9 @@ class SubtitleOverlay:
             while True:
                 kind, value = self._queue.get_nowait()
                 if kind == "show":
-                    changed |= self._accept(value)
+                    changed |= self._lines.accept(value)
                 elif kind == "clear":
-                    self._lines.clear()
-                    changed = True
+                    changed |= self._lines.clear()
                 elif kind == "status":
                     message, error = value
                     self.status_label.config(text=message, fg=FG_ERROR if error else FG_DIM)
@@ -160,34 +157,17 @@ class SubtitleOverlay:
                     self.detected_label.config(text=f"detected: {display(value)}")
         except queue.Empty:
             pass
-        if self._lines and time.monotonic() - self._last_update > CLEAR_AFTER_S:
-            self._lines.clear()
-            changed = True
+        changed |= self._lines.expire()
         if changed:
             self._render()
         self.root.after(30, self._poll)
 
-    def _accept(self, subtitle: Subtitle) -> bool:
-        phrase = subtitle.phrase
-        old = self._lines.get(phrase.phrase_id)
-        if old is not None and not phrase.supersedes(old.phrase):
-            return False
-        if old is None and len(self._lines) >= LINES and phrase.phrase_id < min(self._lines):
-            return False  # older than everything on screen
-        self._lines[phrase.phrase_id] = subtitle
-        for stale in sorted(self._lines)[:-LINES]:
-            del self._lines[stale]
-        self._last_update = time.monotonic()
-        return True
-
     def _render(self) -> None:
-        shown = [self._lines[key] for key in sorted(self._lines)]
-        shown = [None] * (LINES - len(shown)) + shown
-        for index, (label, subtitle) in enumerate(zip(self.line_labels, shown)):
+        for index, (label, subtitle) in enumerate(zip(self.line_labels, self._lines.shown())):
             if subtitle is None:
                 label.config(text="")
                 continue
-            text = subtitle.text if subtitle.text is not None else subtitle.source_text
+            text = display_text(subtitle)
             newest = index == LINES - 1
             color = (FG_DRAFT if not subtitle.phrase.is_final or subtitle.text is None
                      else FG_FINAL if newest else FG_OLD)

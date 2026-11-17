@@ -68,13 +68,18 @@ python -m live_translate                       # system audio -> Russian, source
 python -m live_translate --tgt en --src cs
 python -m live_translate --profile laptop-cpu
 python -m live_translate --set asr_model=small --set segmenter.silence_ms=500
+python -m live_translate --srt talk.srt --obs  # also write an .srt and serve an OBS page
+python -m live_translate --show-hardware       # what was detected, which profile auto picks
 python -m live_translate --show-profile        # print the effective settings
 python -m live_translate --list-devices
 ```
 
 | Flag | |
 |---|---|
-| `--profile` | `desktop-gpu` (default; stream mode) or `laptop-cpu` (phrases mode) |
+| `--profile` | `auto` (default: `desktop-gpu` with CUDA, otherwise `laptop-cpu`), `desktop-gpu` (stream mode) or `laptop-cpu` (phrases mode) |
+| `--srt FILE` | Also write final subtitles to a new .srt file, timed from when capture started |
+| `--srt-text` | `translation` (default), `source`, or `both` (two lines) |
+| `--obs [PORT]` | Serve the subtitles as a web page for an OBS browser source (default 8765, localhost only) |
 | `--set FIELD=VALUE` | Override any profile field; repeatable; nested with a dot |
 | `--src`, `--tgt` | Source (default: detect per phrase) and target language |
 | `--audio-file` | PCM16 mono 16 kHz WAV instead of system audio, paced in real time |
@@ -86,6 +91,11 @@ python -m live_translate --list-devices
 
 In the window: **Source** and **Translate to** pickers, drag with the mouse,
 `Esc` or `✕` to quit.
+
+**OBS:** start with `--obs`, add a *Browser* source with URL
+`http://127.0.0.1:8765/` (append `?size=48` for bigger text), size it to the
+canvas. The background is transparent; it shows the same two lines as the
+window. Combine with `--headless` if you do not want the window as well.
 
 ## Measuring changes
 
@@ -121,7 +131,9 @@ live_translate/
   asr/             whisper.py
   mt/              nllb.py, opus.py
   text/            agreement.py (confirm words), sentences.py (sentence boundaries)
-  ui/              overlay (Tk), console
+  hardware.py      accelerator probes (CUDA, Vulkan, Metal, CPU) and the auto profile
+  ui/              overlay (Tk), console, lines.py (what is on screen, shared)
+  sinks/           extra outputs: srt.py (.srt file), obs.py (OBS browser source)
   metrics/         run recorder, nvidia-smi sampler
 tools/             evaluate, compare_runs, convert_nllb, prepare_opus, convert_audio
 tests/             python -m unittest discover -s tests -t .

@@ -34,10 +34,13 @@ class App:
     def __init__(self, profile: Profile, source: AudioSource, output: Output, settings: Settings, *,
                  recognizer_factory: Callable[[], Recognizer],
                  translator_factory: Callable[[], Translator],
-                 metrics=None, warmup: bool = True, make_vad: Callable | None = None):
+                 metrics=None, warmup: bool = True, make_vad: Callable | None = None,
+                 sinks: list | None = None):
         self.profile = profile
         self.source = source
         self.output = output
+        self.sinks = list(sinks or [])  # SubtitleSink: .srt file, OBS page, ...
+        self._failed_sinks: set[str] = set()
         self.metrics = metrics
         self.warmup = warmup
         self._make_vad = make_vad  # None: Silero. Tests pass a deterministic stand-in.
@@ -79,6 +82,7 @@ class App:
         if self.pipeline is not None:
             self.pipeline.scheduler.clear("settings_changed")
         self.output.clear()
+        self._to_sinks("clear")
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -102,6 +106,7 @@ class App:
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
         if self.metrics:
             self.metrics.close()
+        self._to_sinks("close")
 
     def _start(self) -> None:
         self.output.status("Loading speech recognition…")
@@ -133,6 +138,7 @@ class App:
             self.metrics.start_processing()
         self.pipeline.start_workers(self._stop, self._spawn)
         self._spawn("Ingest", self._ingest)
+        self._to_sinks("start", time.monotonic())  # sources use the monotonic clock too
         self.source.start()
 
     def _ingest(self) -> None:
@@ -159,6 +165,7 @@ class App:
         if self.metrics:
             self.metrics.displayed(subtitle)
         self.output.show(subtitle)
+        self._to_sinks("show", subtitle)
 
     def _detected(self, language: str, settings: Settings) -> None:
         if settings.source_language is None and settings.version == self.settings().version:
@@ -189,6 +196,18 @@ class App:
         self.output.finished()
 
     # --- helpers ------------------------------------------------------------
+
+    def _to_sinks(self, method: str, *args) -> None:
+        """Extra outputs never stop subtitles: report a failing sink once, keep going."""
+        for sink in self.sinks:
+            try:
+                getattr(sink, method)(*args)
+            except Exception as exc:
+                if sink.name not in self._failed_sinks:
+                    self._failed_sinks.add(sink.name)
+                    print(f"[{sink.name}] {method} failed: {exc}")
+                    if method != "close":
+                        self.output.status(f"{sink.name}: {exc}", error=True)
 
     def _measure(self, stage: str):
         return self.metrics.measure(stage) if self.metrics else nullcontext()

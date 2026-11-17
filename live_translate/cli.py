@@ -12,14 +12,22 @@ from .profiles import PROFILES, as_dict, with_overrides
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog="python -m live_translate",
                                      description="Live subtitles for any audio playing on this PC")
-    parser.add_argument("--profile", default="desktop-gpu", choices=sorted(PROFILES),
-                        help="Hardware profile (default: desktop-gpu)")
+    parser.add_argument("--profile", default="auto", choices=["auto", *sorted(PROFILES)],
+                        help="Hardware profile (default: auto, chosen from detected hardware)")
+    parser.add_argument("--show-hardware", action="store_true",
+                        help="Print detected accelerators and the profile auto would choose, then exit")
     parser.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE",
                         help="Override a profile field, e.g. --set asr_model=small "
                              "--set segmenter.silence_ms=500 (repeatable)")
     parser.add_argument("--src", default=None, help="Source language (default: detect per phrase)")
     parser.add_argument("--tgt", default="ru", help="Target language (default: ru)")
     parser.add_argument("--headless", action="store_true", help="No window: print final subtitles")
+    parser.add_argument("--srt", metavar="FILE", help="Also write final subtitles to a new .srt file")
+    parser.add_argument("--srt-text", default="translation", choices=("translation", "source", "both"),
+                        help="What the .srt contains (default: translation)")
+    parser.add_argument("--obs", nargs="?", type=int, const=8765, metavar="PORT",
+                        help="Serve subtitles as a web page for an OBS browser source "
+                             "(default port 8765, localhost only)")
     parser.add_argument("--metrics", metavar="DIR", help="Record timings, resources and final texts to DIR")
     parser.add_argument("--show-profile", action="store_true", help="Print the effective profile and exit")
     source = parser.add_mutually_exclusive_group()
@@ -35,8 +43,18 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def build_profile(args):
-    profile = with_overrides(PROFILES[args.profile], args.set)
+def resolve_profile_name(args, detect=None) -> str:
+    """'auto' -> a profile for this hardware; anything else as given."""
+    if args.profile != "auto":
+        return args.profile
+    from .hardware import choose_profile, detect as detect_hardware
+    name, reason = choose_profile((detect or detect_hardware)())
+    print(f"[hardware] {reason} -> profile {name}")
+    return name
+
+
+def build_profile(args, detect=None):
+    profile = with_overrides(PROFILES[resolve_profile_name(args, detect)], args.set)
     if args.fast:
         profile = replace(profile, segmenter=replace(profile.segmenter, draft_every_ms=0),
                           max_final_lag_s=1e9)
@@ -52,6 +70,18 @@ def make_source(args):
     if args.input_device:
         return capture.input_device(None if args.input_device == "default" else args.input_device)
     return capture.system_audio(args.out_device)
+
+
+def make_sinks(args) -> list:
+    """Extra outputs. Created before models load so a bad path or busy port fails fast."""
+    sinks = []
+    if args.srt:
+        from .sinks.srt import SrtWriter
+        sinks.append(SrtWriter(args.srt, text=args.srt_text))
+    if args.obs is not None:
+        from .sinks.obs import ObsServer
+        sinks.append(ObsServer(port=args.obs))
+    return sinks
 
 
 def make_recognizer(profile):
@@ -81,6 +111,13 @@ def main(argv=None):
         from .audio.capture import print_devices
         print_devices()
         return 0
+    if args.show_hardware:
+        from .hardware import choose_profile, describe, detect
+        hardware = detect()
+        name, reason = choose_profile(hardware)
+        print(describe(hardware))
+        print(f"\nauto profile: {name} ({reason})")
+        return 0
     for name, code in (("--tgt", args.tgt), ("--src", args.src)):
         if code and flores(code) is None:
             print(f"Unsupported language for {name}: {code}", file=sys.stderr)
@@ -102,6 +139,15 @@ def main(argv=None):
         source = make_source(args)
     except (OSError, ValueError, RuntimeError, wave.Error, EOFError) as exc:
         print(f"Invalid audio source: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        sinks = make_sinks(args)
+    except FileExistsError:
+        print(f"{args.srt} already exists; choose a new file name", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"Cannot open an output: {exc}", file=sys.stderr)
         return 2
 
     metrics = None
@@ -128,7 +174,7 @@ def main(argv=None):
     from .app import App
     app = App(profile, source, output, Settings(args.src, args.tgt),
               recognizer_factory=lambda: make_recognizer(profile),
-              translator_factory=lambda: make_translator(profile), metrics=metrics)
+              translator_factory=lambda: make_translator(profile), metrics=metrics, sinks=sinks)
     print(f"[profile] {profile.name}  mode={profile.mode}  asr={profile.asr_model}  mt={profile.mt}")
     app.run()
     return 0 if app.completed.is_set() or not args.audio_file else 1
