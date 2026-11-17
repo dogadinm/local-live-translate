@@ -293,6 +293,7 @@ class StreamPipeline(BasePipeline):
         self._open_sentence = next(self._sentence_ids)
         self._draft_revision = 0
         self._sentence_language: str | None = None
+        self._worker_settings = self._get_settings()
 
     # --- ingest thread ------------------------------------------------------
 
@@ -321,6 +322,10 @@ class StreamPipeline(BasePipeline):
         prob = self._vad(frame)
         self._consumed += len(frame)
         utterance = self._current_utterance
+        if utterance is not None:
+            settings = self._get_settings()
+            if settings.version != utterance.settings.version:
+                utterance = self._current_utterance = self._restart(utterance, settings)
         speech = prob >= (self._seg.neg_threshold if utterance else self._seg.threshold)
         if utterance is None:
             if not speech:
@@ -349,6 +354,19 @@ class StreamPipeline(BasePipeline):
                 self.metrics.count("stream_updates_offered")
             self.scheduler.offer_draft(self.recognizer.device, RECOGNITION, DEPTH[RECOGNITION], phrase,
                                        partial(self._recognize, utterance, final=False))
+
+    def _restart(self, old: _Utterance, settings: Settings) -> _Utterance:
+        """Languages changed mid-speech: same audio, new settings, fresh agreement.
+
+        The old utterance's jobs are now obsolete and get skipped; keeping its
+        unconfirmed audio means the sentence being spoken is not lost.
+        """
+        audio, start = old.snapshot()
+        new = _Utterance(next(self._utterance_ids), start, settings)
+        if len(audio):
+            new.append(audio.copy())
+        self._since_update = self._update  # offer a pass with the new settings right away
+        return new
 
     def _end_utterance(self) -> None:
         utterance, self._current_utterance = self._current_utterance, None
@@ -381,6 +399,8 @@ class StreamPipeline(BasePipeline):
         job = Phrase(utterance.id, utterance.revision, final, self._time(start), self._time(start + len(audio)))
         if not self._current(RECOGNITION, job, settings):
             return
+        if settings.version != self._worker_settings.version:
+            self._settings_changed(settings)
         if len(audio):
             offset = self._time(start)
             with self._measure(RECOGNITION, job):
@@ -424,6 +444,20 @@ class StreamPipeline(BasePipeline):
             utterance.trim(self._position(agreement.committed[-1].end))
         if not final:
             self._show_draft(agreement.tentative, settings, language, job.ended_at)
+
+    def _settings_changed(self, settings: Settings) -> None:
+        """First pass under new settings: drop sentence state built under the old ones.
+
+        Unfinished words are re-heard from the restarted utterance's audio.
+        The prompt stays useful unless the spoken language itself changed.
+        """
+        if settings.source_language != self._worker_settings.source_language:
+            self._history = []
+        self._worker_settings = settings
+        self._assembler = SentenceAssembler(self._cfg.min_sentence_words, self._cfg.max_sentence_words)
+        self._open_sentence = next(self._sentence_ids)
+        self._draft_revision = 0
+        self._sentence_language = None
 
     def _position(self, time_s: float) -> int:
         return int(round((time_s - self._origin) * SAMPLE_RATE))

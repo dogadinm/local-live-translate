@@ -78,15 +78,25 @@ class Harness:
         self.recognizer = ScriptedRecognizer(words1 + words2)
         self.subtitles = Collector()
         self.finished = threading.Event()
+        self.settings = Settings("en", "ru")
         profile = replace(PROFILES["desktop-gpu"], mode="stream", translate_drafts=translate_drafts,
                           stream=stream)
         self.pipeline = StreamPipeline(profile, self.recognizer, FakeTranslator(),
-                                       get_settings=lambda: Settings("en", "ru"),
+                                       get_settings=lambda: self.settings,
                                        on_subtitle=self.subtitles, on_finished=self.finished.set,
                                        make_vad=LoudnessVad, clock=lambda: 0.0)
 
-    def run(self, between=True):
+    def change_settings(self, **changes):
+        """What App does when a picker changes."""
+        self.settings = replace(self.settings, **changes, version=self.settings.version + 1)
+        self.pipeline.scheduler.clear("settings_changed")
+
+    def run(self, between=True, at=None):
+        """`at`: (seconds, callback) to fire once while audio is being fed."""
         for start in range(0, len(self.audio), 1600):
+            if at and start / SAMPLE_RATE >= at[0]:
+                at[1]()
+                at = None
             self.pipeline.ingest(AudioChunk("s", start / SAMPLE_RATE, SAMPLE_RATE, self.audio[start:start + 1600]))
             if between:
                 self.work()
@@ -144,6 +154,32 @@ class StreamTests(unittest.TestCase):
         h = Harness()
         h.run(between=False)  # nothing runs until the end: only final passes
         self.assertEqual([s.source_text for s in h.subtitles.finals()], SENTENCES_1 + SENTENCES_2)
+
+    def test_language_change_mid_sentence_keeps_the_sentence(self):
+        h = Harness()
+        # Sentence 2 runs from 2.9 s to 5.7 s; switch target in the middle of it.
+        h.run(at=(4.0, lambda: h.change_settings(target_language="de")))
+        finals = h.subtitles.finals()
+        ru = [s.source_text for s in finals if s.target_language == "ru"]
+        de = [s.source_text for s in finals if s.target_language == "de"]
+        self.assertEqual(ru, SENTENCES_1[:1])
+        self.assertEqual(de, SENTENCES_1[1:] + SENTENCES_2)
+        self.assertTrue(all(s.text.startswith("de:") for s in finals if s.target_language == "de"))
+        # The new settings take effect without waiting for a pause.
+        first_de = next(i for i, s in enumerate(h.subtitles.items) if s.target_language == "de")
+        self.assertLess(h.subtitles.items[first_de].phrase.started_at, 6.0)
+        ids = [s.phrase.phrase_id for s in finals]
+        self.assertEqual(ids, sorted(set(ids)))
+
+    def test_source_change_resets_prompt(self):
+        h = Harness()
+        h.run(at=(4.0, lambda: h.change_settings(source_language="cs")))
+        after = [c for c in h.recognizer.calls if c["start"] >= 2.0]
+        self.assertTrue(after)
+        first_new = h.recognizer.calls[next(i for i, c in enumerate(h.recognizer.calls)
+                                            if c is after[0]):]
+        # Text confirmed under the old language is not fed as a prompt afterwards.
+        self.assertTrue(any(c["prompt"] is None for c in first_new))
 
     def test_untranslated_drafts_show_source(self):
         h = Harness(translate_drafts=False)
