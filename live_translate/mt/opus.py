@@ -63,3 +63,8 @@ class OpusTranslator:
         batch = [self.source_spm.encode(normalize(group), out_type=str) for group in groups]
         results = self.model.translate_batch(batch, beam_size=self.beam_size, max_decoding_length=256)
         return " ".join(self.target_spm.decode(r.hypotheses[0]).strip() for r in results)
+
+
+def from_profile(profile) -> OpusTranslator:
+    return OpusTranslator(profile.mt_model, device=profile.mt_device, compute_type=profile.mt_compute_type,
+                          beam_size=profile.mt_beam, cpu_threads=profile.mt_cpu_threads)

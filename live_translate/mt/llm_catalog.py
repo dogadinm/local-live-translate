@@ -33,6 +33,9 @@ class LlmModel:
     prompt: str        # prompt style, see mt/llm.py PROMPTS
     licence: str
     note: str = ""
+    # Best prompt mode measured on benchmark.wav (tools.translation_report):
+    # "subtitle" stops censoring in some models and makes others invent swearing.
+    prompt_mode: str = "subtitle"
 
     @property
     def filename(self) -> str:
@@ -77,6 +80,23 @@ MODELS = {
                  "fe9b50d4ba67eb0131f1ceeaab2e56ea8fb6b2bbc37391d3219c791c3b140a28", 5582838912),
         prompt="eurollm", licence="Apache 2.0",
         note="EU-funded, Dec 2025 release; all EU languages plus Russian"),
+    "hy-mt2-7b": LlmModel(
+        "hy-mt2-7b",
+        Download(_HF.format(repo="tencent/Hy-MT2-7B-GGUF", file="Hy-MT2-7B-Q4_K_M.gguf"),
+                 "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b", 4620000000),
+        prompt="hymt2", licence="Apache 2.0", prompt_mode="plain",
+        note="Tencent, May 2026, official GGUF; 33 languages incl. cs, ru; subtitle notes make it swear"),
+    "hy-mt2-1.8b": LlmModel(
+        "hy-mt2-1.8b",
+        Download(_HF.format(repo="tencent/Hy-MT2-1.8B-GGUF", file="Hy-MT2-1.8B-Q4_K_M.gguf"),
+                 "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699", 1130000000),
+        prompt="hymt2", licence="Apache 2.0", prompt_mode="plain",
+        note="small; unreliable in tests (echoes the prompt)"),
+    "translategemma-12b": LlmModel(
+        "translategemma-12b",
+        Download(_HF.format(repo="mradermacher/translategemma-12b-it-GGUF", file="translategemma-12b-it.Q4_K_M.gguf"),
+                 "b7aac4b4be7ab0c49b6556c29c4467e74313df7f1e95d9f9676bb2adf0afa528", 7300000000),
+        prompt="translategemma", licence="Gemma terms of use", note="larger TranslateGemma"),
     "eurollm-1.7b": LlmModel(
         "eurollm-1.7b",
         Download(_HF.format(repo="mradermacher/EuroLLM-1.7B-Instruct-GGUF", file="EuroLLM-1.7B-Instruct.Q8_0.gguf"),

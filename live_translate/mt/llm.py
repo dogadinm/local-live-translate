@@ -13,6 +13,7 @@ Whether it helps a given model is measured, not assumed.
 import atexit
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -47,31 +48,97 @@ def _context_block(context: list[tuple[str, str]], src: str) -> str:
     return f"Previous {src} sentences, for context only (do not translate them):\n{lines}\n\n"
 
 
-def _translategemma(text, src, tgt, s, t, context):
+def _notes_block(notes: list[str]) -> str:
+    return "Instructions:\n" + "".join(f"- {note}\n" for note in notes) + "\n" if notes else ""
+
+
+def _translategemma(text, src, tgt, s, t, context, notes):
     instruction = (f"You are a professional {src} ({s}) to {tgt} ({t}) translator. Your goal is to "
                    f"accurately convey the meaning and nuances of the original {src} text while adhering "
-                   f"to {tgt} grammar, vocabulary, and cultural sensitivities.\nProduce only the {tgt} "
-                   f"translation, without any additional explanations or commentary. "
+                   f"to {tgt} grammar, vocabulary, and cultural sensitivities.\n{_notes_block(notes)}"
+                   f"Produce only the {tgt} translation, without any additional explanations or commentary. "
                    f"{_context_block(context, src)}Please translate the following {src} text into {tgt}:"
                    f"\n\n\n{text}")
     prompt = f"<start_of_turn>user\n{instruction}<end_of_turn>\n<start_of_turn>model\n"
     return "/completion", {"prompt": prompt}
 
 
-def _hunyuan(text, src, tgt, s, t, context):
-    content = (f"{_context_block(context, src)}Translate the following segment into {tgt}, "
-               f"without additional explanation.\n\n{text}")
+def _hunyuan(text, src, tgt, s, t, context, notes):
+    content = (f"{_context_block(context, src)}{_notes_block(notes)}Translate the following segment into "
+               f"{tgt}, without additional explanation.\n\n{text}")
     return "/v1/chat/completions", {"messages": [{"role": "user", "content": content}],
                                     "repeat_penalty": 1.05}
 
 
-def _eurollm(text, src, tgt, s, t, context):
-    content = (f"{_context_block(context, src)}Translate the following {src} source text to {tgt}:\n"
-               f"{src}: {text}\n{tgt}: ")
+def _hymt2(text, src, tgt, s, t, context, notes):
+    """Hy-MT2 model card formats: "Default Translation", or "Personalization"
+    when there are preferences (tone, terminology, fragments)."""
+    if notes:
+        tasks = "".join(f"{i}. {note}\n" for i, note in enumerate(notes, 1))
+        content = (f"{_context_block(context, src)}[Source Text]\n{text}\n\n[Translation Tasks]\n{tasks}"
+                   f"{len(notes) + 1}. Translate the [Source Text] into {tgt}.")
+    else:
+        content = (f"{_context_block(context, src)}Translate the following text into {tgt}. Note that you "
+                   f"should only output the translated result without any additional explanation:\n\n{text}")
+    return "/v1/chat/completions", {"messages": [{"role": "user", "content": content}],
+                                    "repeat_penalty": 1.05}
+
+
+def _eurollm(text, src, tgt, s, t, context, notes):
+    content = (f"{_context_block(context, src)}{_notes_block(notes)}Translate the following {src} source "
+               f"text to {tgt}:\n{src}: {text}\n{tgt}: ")
     return "/v1/chat/completions", {"messages": [{"role": "user", "content": content}]}
 
 
-PROMPTS = {"translategemma": _translategemma, "hunyuan": _hunyuan, "eurollm": _eurollm}
+PROMPTS = {"translategemma": _translategemma, "hunyuan": _hunyuan, "hymt2": _hymt2, "eurollm": _eurollm}
+
+PROMPT_MODES = ("auto", "plain", "subtitle")
+
+
+def subtitle_notes(tgt: str) -> list[str]:
+    """What live subtitles need that a generic translation prompt does not say."""
+    # Measured: a plain "never soften swearing" made Hy-MT2 swear where the
+    # source does not; the second half of the first note is there for that.
+    return [
+        f"This is one line of live subtitles of casual speech. Keep the speaker's tone and register exactly: "
+        f"where the original swears or insults, use {tgt} swearing of the same strength (do not soften or "
+        f"censor it); where the original does not swear, do not add any.",
+        "The line may be an unfinished sentence. Translate only what is there; do not complete it, "
+        "explain it or add anything.",
+    ]
+
+
+class Glossary:
+    """`term = translation` lines; entries whose term occurs in a sentence go into its prompt.
+
+    A term matches as a word prefix, case-insensitively ("tank" matches
+    "tanks", "tanking"); lines starting with # are comments.
+    """
+
+    def __init__(self, entries: list[tuple[str, str]]):
+        self.entries = [(term, translation, re.compile(rf"\b{re.escape(term)}\w*", re.IGNORECASE))
+                        for term, translation in entries]
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Glossary":
+        entries = []
+        for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            term, sep, translation = line.partition("=")
+            if not sep or not term.strip() or not translation.strip():
+                raise ValueError(f"{path}:{number}: expected 'term = translation'")
+            entries.append((term.strip(), translation.strip()))
+        return cls(entries)
+
+    def describe(self) -> str:
+        return f"{len(self.entries)} terms"
+
+    def notes(self, text: str, source: str | None = None, target: str | None = None) -> list[str]:
+        found = [f'"{term}" means "{translation}"' for term, translation, pattern in self.entries
+                 if pattern.search(text)]
+        return [f"Terminology: {'; '.join(found)}."] if found else []
 
 
 def clean(output: str) -> str:
@@ -84,12 +151,51 @@ def clean(output: str) -> str:
     return text
 
 
+GLOSSARY_DIR = Path(__file__).resolve().parents[2] / "glossaries"
+
+
+class GlossarySet:
+    """A glossary by name, one file per language pair, or a single file.
+
+    "gaming"                -> glossaries/gaming.<source>-<target>.txt for
+                               the pair being translated (none if missing)
+    "path/to/terms.txt"     -> that file, whatever the pair
+    """
+
+    def __init__(self, name: str, directory: Path = GLOSSARY_DIR):
+        self.name = name
+        self.directory = directory
+        self._cache: dict[tuple, Glossary | None] = {}
+
+    @classmethod
+    def from_setting(cls, value: str) -> "Glossary | GlossarySet":
+        if value.endswith(".txt") or "/" in value or "\\" in value:
+            return Glossary.load(value)
+        return cls(value)
+
+    def describe(self) -> str:
+        return f"{self.name} (per language pair)"
+
+    def notes(self, text: str, source: str | None, target: str | None) -> list[str]:
+        key = (source, target)
+        if key not in self._cache:
+            path = self.directory / f"{self.name}.{source}-{target}.txt"
+            self._cache[key] = Glossary.load(path) if path.exists() else None
+        glossary = self._cache[key]
+        return glossary.notes(text) if glossary else []
+
+
 class LlmTranslator:
     def __init__(self, model: str, device: str = "auto", build: str | None = None,
-                 context_sentences: int = 0, threads: int = 0):
+                 context_sentences: int = 0, threads: int = 0, prompt_mode: str = "auto",
+                 glossary: "Glossary | GlossarySet | None" = None):
         if model not in MODELS:
             raise ValueError(f"Unknown LLM {model!r}. Known: {', '.join(MODELS)}")
+        if prompt_mode not in PROMPT_MODES:
+            raise ValueError(f"prompt_mode must be one of {', '.join(PROMPT_MODES)}")
+        self.glossary = glossary
         self.spec: LlmModel = MODELS[model]
+        self.prompt_mode = self.spec.prompt_mode if prompt_mode == "auto" else prompt_mode
         path = GGUF_DIR / self.spec.filename
         if not path.exists():
             raise RuntimeError(f"Model file missing: {path}\nRun once:  python -m tools.prepare_llm {model}")
@@ -158,6 +264,7 @@ class LlmTranslator:
     def describe(self) -> dict:
         return {"engine": "llama.cpp", "model": self.spec.key, "file": self.spec.filename,
                 "build": self.build, "device": self.device, "prompt": self.spec.prompt,
+                "prompt_mode": self.prompt_mode, "glossary": self.glossary.describe() if self.glossary else None,
                 "context_sentences": self.context_sentences, "licence": self.spec.licence}
 
     def warmup(self) -> None:
@@ -178,7 +285,10 @@ class LlmTranslator:
         if self._pair != (source, target):
             self._pair = (source, target)
             self._history.clear()  # context in another language would mislead
-        path, body = self._style(text.strip(), src, tgt, source, target, list(self._history))
+        notes = subtitle_notes(tgt) if self.prompt_mode == "subtitle" else []
+        if self.glossary is not None:
+            notes += self.glossary.notes(text, source, target)
+        path, body = self._style(text.strip(), src, tgt, source, target, list(self._history), notes)
         budget = min(512, 48 + 4 * len(text.split()))
         body.update({"temperature": 0.0, "top_k": 1, "cache_prompt": True,
                      ("n_predict" if path == "/completion" else "max_tokens"): budget})
@@ -198,3 +308,10 @@ class LlmTranslator:
 
 def model_path(key: str) -> Path:
     return GGUF_DIR / MODELS[key].filename
+
+
+def from_profile(profile) -> LlmTranslator:
+    return LlmTranslator(profile.mt_model, device=profile.mt_device, context_sentences=profile.mt_context,
+                         threads=profile.mt_cpu_threads if profile.mt_device == "cpu" else 0,
+                         prompt_mode=profile.mt_prompt,
+                         glossary=GlossarySet.from_setting(profile.mt_glossary) if profile.mt_glossary else None)

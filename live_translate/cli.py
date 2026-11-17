@@ -4,6 +4,7 @@ import sys
 import wave
 from dataclasses import replace
 
+from .engines import create_recognizer, create_translator
 from .events import Settings
 from .languages import flores
 from .profiles import PROFILES, as_dict, with_overrides
@@ -84,27 +85,6 @@ def make_sinks(args) -> list:
     return sinks
 
 
-def make_recognizer(profile):
-    from .asr.whisper import WhisperRecognizer
-    return WhisperRecognizer(model=profile.asr_model, device=profile.asr_device,
-                             compute_type=profile.asr_compute_type, beam_size=profile.asr_beam,
-                             draft_beam_size=profile.asr_draft_beam, cpu_threads=profile.asr_cpu_threads)
-
-
-def make_translator(profile):
-    if profile.mt == "llm":
-        from .mt.llm import LlmTranslator
-        return LlmTranslator(profile.mt_model, device=profile.mt_device, context_sentences=profile.mt_context,
-                             threads=profile.mt_cpu_threads if profile.mt_device == "cpu" else 0)
-    if profile.mt == "opus":
-        from .mt.opus import OpusTranslator
-        return OpusTranslator(profile.mt_model, device=profile.mt_device, compute_type=profile.mt_compute_type,
-                              beam_size=profile.mt_beam, cpu_threads=profile.mt_cpu_threads)
-    from .mt.nllb import NllbTranslator
-    return NllbTranslator(profile.mt_model, device=profile.mt_device, compute_type=profile.mt_compute_type,
-                          beam_size=profile.mt_beam, cpu_threads=profile.mt_cpu_threads)
-
-
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         # A Windows console code page cannot print every language; never crash on it.
@@ -177,8 +157,8 @@ def main(argv=None):
 
     from .app import App
     app = App(profile, source, output, Settings(args.src, args.tgt),
-              recognizer_factory=lambda: make_recognizer(profile),
-              translator_factory=lambda: make_translator(profile), metrics=metrics, sinks=sinks)
+              recognizer_factory=lambda: create_recognizer(profile),
+              translator_factory=lambda: create_translator(profile), metrics=metrics, sinks=sinks)
     print(f"[profile] {profile.name}  mode={profile.mode}  asr={profile.asr_model}  mt={profile.mt}")
     app.run()
     return 0 if app.completed.is_set() or not args.audio_file else 1

@@ -15,7 +15,7 @@ import statistics
 import time
 from pathlib import Path
 
-from live_translate.cli import make_translator
+from live_translate.engines import create_translator
 from live_translate.profiles import PROFILES, as_dict, with_overrides
 from tools.runs import final_subtitles, load_summary
 
@@ -35,7 +35,7 @@ def main(argv=None):
     output.mkdir(parents=True, exist_ok=False)
 
     started = time.monotonic()
-    translator = make_translator(profile)
+    translator = create_translator(profile)
     load_s = time.monotonic() - started
     try:
         translator.warmup()

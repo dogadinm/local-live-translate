@@ -67,3 +67,8 @@ class NllbTranslator:
             out.append(self.tokenizer.decode([i for i in ids if i is not None],
                                              skip_special_tokens=True).strip())
         return " ".join(out)
+
+
+def from_profile(profile) -> NllbTranslator:
+    return NllbTranslator(profile.mt_model, device=profile.mt_device, compute_type=profile.mt_compute_type,
+                          beam_size=profile.mt_beam, cpu_threads=profile.mt_cpu_threads)

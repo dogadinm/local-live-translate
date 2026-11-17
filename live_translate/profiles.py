@@ -79,6 +79,8 @@ class Profile:
     mt: str = "nllb"                    # nllb | opus | llm
     mt_model: str = ""                  # nllb/opus: model directory ("" = default); llm: catalog key
     mt_context: int = 0                 # llm: previous sentences shown as context
+    mt_prompt: str = "auto"             # llm: auto (per model, measured) | plain | subtitle
+    mt_glossary: str = ""               # llm: name ("gaming" -> glossaries/gaming.<src>-<tgt>.txt) or file
     mt_device: str = "auto"
     mt_compute_type: str = "auto"
     mt_beam: int = 2
@@ -91,8 +93,13 @@ class Profile:
     def __post_init__(self):
         if self.mode not in ("phrases", "stream"):
             raise ValueError(f"Unknown mode {self.mode!r}")
-        if self.mt not in ("nllb", "opus", "llm"):
-            raise ValueError(f"Unknown translator {self.mt!r}")
+        from .engines import RECOGNIZERS, TRANSLATORS
+        if self.asr not in RECOGNIZERS:
+            raise ValueError(f"Unknown recogniser {self.asr!r}. Available: {', '.join(RECOGNIZERS)}")
+        if self.mt not in TRANSLATORS:
+            raise ValueError(f"Unknown translator {self.mt!r}. Available: {', '.join(TRANSLATORS)}")
+        if self.mt_prompt not in ("auto", "plain", "subtitle"):
+            raise ValueError("mt_prompt must be auto, plain or subtitle")
         if self.mt == "llm" and not self.mt_model:
             raise ValueError("mt=llm needs mt_model=<key>; see python -m tools.prepare_llm --list")
         if self.mt_context < 0:
@@ -104,10 +111,12 @@ class Profile:
 
 
 PROFILES = {
-    # RTX-class GPU: the large model in stream mode, drafts translated too.
-    # Measured on benchmark.wav vs phrases: WER 2.8% -> 2.1%, chrF +0.8,
-    # model time 36% -> 31%, final shown ~1.7 s after the sentence ends.
-    "desktop-gpu": Profile(name="desktop-gpu", mode="stream"),
+    # RTX-class GPU: large Whisper in stream mode + Hy-MT2-7B (llama.cpp).
+    # Measured live on benchmark.wav (RTX 4070): chrF 61.7 vs 55.0 for NLLB,
+    # 8.5 GB VRAM for the whole card, models busy 54%, first subtitle 2.0 s.
+    # TranslateGemma-12B scored 62.4 but needs 11.5 GB: --set mt_model=translategemma-12b.
+    # Stream vs phrases: WER 2.8% -> 2.1%. Add --set mt_glossary=gaming for games.
+    "desktop-gpu": Profile(name="desktop-gpu", mode="stream", mt="llm", mt_model="hy-mt2-7b"),
     # No usable GPU: a small Whisper, fewer drafts, drafts not translated.
     # Phrases, not stream, for now: on a Ryzen 7 5700X stream mode was better
     # (WER 6.4% -> 5.3%, chrF 52.6 -> 56.3) but kept the CPU 99% busy, with
@@ -117,6 +126,8 @@ PROFILES = {
         name="laptop-cpu", mode="phrases",
         segmenter=SegmenterConfig(draft_every_ms=2000, min_draft_ms=1500),
         asr_model="small", asr_device="cpu", asr_beam=1,
+        # Translation stays NLLB: on 8 CPU threads it takes 0.36 s per sentence;
+        # Hy-MT2-7B takes 3.7 s (cannot keep up), small LLMs broke in tests.
         mt="nllb", mt_device="cpu", mt_beam=1,
         translate_drafts=False, max_final_lag_s=15.0, max_draft_age_s=3.0,
     ),
@@ -145,11 +156,17 @@ def with_overrides(profile: Profile, assignments: list[str]) -> Profile:
     in any order.
     """
     values = as_dict(profile)
+    assigned = set()
     for assignment in assignments:
         key, sep, raw = assignment.partition("=")
         if not sep:
             raise ValueError(f"Expected field=value, got {assignment!r}")
+        assigned.add(key.strip())
         _assign(profile, values, key.strip().split("."), raw.strip())
+    # mt_model means different things per translator (a directory, a catalog
+    # key): switching translator without naming a model selects its default.
+    if "mt" in assigned and "mt_model" not in assigned and values["mt"] != profile.mt:
+        values["mt_model"] = ""
     return _build(type(profile), profile, values)
 
 

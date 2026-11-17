@@ -149,3 +149,19 @@ class ReviewTests(unittest.TestCase):
             b = self.make_run(temp, "b", ["Раз.", "Два."], sources=("One.", "Other."))
             with self.assertRaises(SystemExit):
                 build(Path(temp) / "review", [a, b])
+
+
+class TranslatorSwitchTests(unittest.TestCase):
+    def test_switching_translator_resets_model_unless_given(self):
+        base = PROFILES["desktop-gpu"]
+        self.assertEqual((base.mt, base.mt_model), ("llm", "hy-mt2-7b"))
+        self.assertEqual(with_overrides(base, ["mt=nllb"]).mt_model, "")
+        self.assertEqual(with_overrides(base, ["mt_model=translategemma-12b"]).mt_model, "translategemma-12b")
+        self.assertEqual(with_overrides(base, ["mt=llm", "mt_model=eurollm-9b"]).mt_model, "eurollm-9b")
+        with self.assertRaises(ValueError):  # llm without a model is still an error
+            with_overrides(PROFILES["laptop-cpu"], ["mt=llm"])
+
+    def test_auto_prompt_mode_follows_the_catalog(self):
+        from live_translate.mt.llm_catalog import MODELS
+        self.assertEqual(MODELS["hy-mt2-7b"].prompt_mode, "plain")
+        self.assertEqual(MODELS["translategemma-12b"].prompt_mode, "subtitle")

@@ -72,3 +72,9 @@ class WhisperRecognizer:
         detected = language or info.language
         return Recognition(text=text, language="en" if task == "translate" else detected,
                            detected_language=detected, words=word_list)
+
+
+def from_profile(profile) -> WhisperRecognizer:
+    return WhisperRecognizer(model=profile.asr_model, device=profile.asr_device,
+                             compute_type=profile.asr_compute_type, beam_size=profile.asr_beam,
+                             draft_beam_size=profile.asr_draft_beam, cpu_threads=profile.asr_cpu_threads)

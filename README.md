@@ -54,23 +54,36 @@ The design choices that matter:
 
 ```
 pip install -r requirements.txt
-pip install -r requirements-tools.txt torch   # only for the one-off conversion below
-python -m tools.convert_nllb                  # NLLB-200 600M -> int8 CTranslate2 (~630 MB)
+python -m tools.prepare_llm hy-mt2-7b         # desktop translator: llama.cpp CUDA build + model (~5 GB, SHA-256 checked)
+pip install -r requirements-tools.txt torch   # only for the one-off NLLB conversion below
+python -m tools.convert_nllb                  # NLLB-200 600M -> int8 CTranslate2 (~630 MB); laptop translator
 ```
 
 Whisper weights download on first run. Optional, for the OPUS-MT translator:
 `python -m tools.prepare_opus en-ru`.
 
-Optional, for a language-model translator (llama.cpp):
+## Translators
 
-```
-python -m tools.prepare_llm --list                  # pinned models and builds
-python -m tools.prepare_llm translategemma-4b       # llama.cpp CUDA build + model, SHA-256 checked
-python -m live_translate --set mt=llm --set mt_model=translategemma-4b
-```
+| | Used by | Quality (chrF / swearing kept) | Cost |
+|---|---|---|---|
+| Hy-MT2-7B (llama.cpp) | `desktop-gpu` default | 61.7 / 4 of 6 | 8.5 GB VRAM for the card, 0.3 s per sentence |
+| TranslateGemma-12B | `--set mt_model=translategemma-12b` | 62.4, fewest meaning errors | 11.5 GB VRAM: too much while gaming |
+| NLLB-200 600M | `laptop-cpu`, `--set mt=nllb` | 55.0, literal | 0.36 s per sentence on 8 CPU threads |
 
-The app starts `llama-server` itself on a free localhost port and stops it
-on exit. `--set mt_context=2` shows the model the two previous sentences.
+Measured live on `data/benchmark.wav` (English gaming video -> Russian, RTX 4070).
+`python -m tools.prepare_llm --list` shows every pinned model. The app starts
+`llama-server` itself on a free localhost port and stops it on exit.
+
+**Glossaries.** `--set mt_glossary=gaming` adds the terms from
+`glossaries/gaming.<source>-<target>.txt` that occur in each sentence to the
+prompt (no file for the pair = no glossary). Without it, models misread game
+slang ("tanking" became "deliberate losing", "kick him" became "swat him").
+One translation per term: models copy anything extra into the subtitle.
+
+**Prompt mode** (`mt_prompt`): `auto` uses what measured best per model;
+`subtitle` tells the model to keep swearing at the source's strength and not
+to complete unfinished sentences. It stops TranslateGemma from censoring, but
+makes Hy-MT2 swear where the source does not, so Hy-MT2 runs `plain`.
 
 ## Run
 
@@ -87,7 +100,7 @@ python -m live_translate --list-devices
 
 | Flag | |
 |---|---|
-| `--profile` | `auto` (default: `desktop-gpu` with CUDA, otherwise `laptop-cpu`), `desktop-gpu` (stream mode) or `laptop-cpu` (phrases mode) |
+| `--profile` | `auto` (default: `desktop-gpu` with CUDA, otherwise `laptop-cpu`), `desktop-gpu` (stream mode, Hy-MT2-7B) or `laptop-cpu` (phrases mode, NLLB on CPU) |
 | `--srt FILE` | Also write final subtitles to a new .srt file, timed from when capture started |
 | `--srt-text` | `translation` (default), `source`, or `both` (two lines) |
 | `--obs [PORT]` | Serve the subtitles as a web page for an OBS browser source (default 8765, localhost only) |
@@ -118,6 +131,7 @@ differences come from translation alone:
 python -m tools.retranslate runs/stream-03 runs/mt-gemma --set mt=llm --set mt_model=translategemma-4b
 python -m tools.evaluate runs/stream-03 runs/mt-gemma
 python -m tools.review runs/review-01 runs/mt-nllb runs/mt-gemma ...   # blind A/B page
+python -m tools.translation_report runs/mt-nllb runs/mt-gemma --show   # swearing kept/added, invented or dropped text
 ```
 
 chrF against a single reference misses meaning errors (OPUS scored well

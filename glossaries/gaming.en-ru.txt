@@ -1,0 +1,23 @@
+# Gaming terms, English -> Russian gamer slang.
+# Use with: --set mt=llm --set mt_glossary=glossaries/gaming.en-ru.txt
+# A term matches as a word prefix ("tank" also matches "tanks", "tanking").
+# One translation per term, nothing else: models copy extra variants and notes
+# (in brackets or after commas) straight into the subtitle.
+# Leave out words with a common everyday meaning ("pull" = attraction).
+tanking = танкование
+tank = танк
+DPS = DPS
+healer = хил
+raid = рейд
+boss = босс
+MMO = MMO
+aggro = агро
+buff = бафф
+nerf = нерф
+wipe = вайп
+carried = протащить
+kick = кикнуть
+noob = нуб
+loot = лут
+respawn = респаун
+mage = маг
