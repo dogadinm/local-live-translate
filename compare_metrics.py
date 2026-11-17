@@ -8,7 +8,11 @@ def compare(before, after):
     left = json.loads((Path(before) / "summary.json").read_text(encoding="utf-8"))
     right = json.loads((Path(after) / "summary.json").read_text(encoding="utf-8"))
     lines = []
-    for key in ("audio_sha256", "whisper", "source_language", "target_language", "realtime", "warmup", "recognition_device", "recognition_compute_type", "translation_device", "packages"):
+    if left["metadata"].get("translation_policy") != right["metadata"].get("translation_policy"):
+        lines.append("WARNING: different translation_policy; translation quality and timings may differ.")
+    if left["metadata"].get("segmentation_policy") != right["metadata"].get("segmentation_policy"):
+        lines.append("WARNING: different segmentation_policy; phrase counts and boundaries may differ.")
+    for key in ("audio_sha256", "whisper", "source_language", "target_language", "realtime", "warmup", "recognition_device", "recognition_compute_type", "translation_device", "packages", "gpu_sampling", "gpu_devices"):
         if left["metadata"].get(key) != right["metadata"].get(key):
             lines.append(f"WARNING: different {key}; runs may not be comparable.")
     if not left["metadata"].get("audio_sha256") or not right["metadata"].get("audio_sha256"):
@@ -50,6 +54,16 @@ def compare(before, after):
             values = [value.get(stat) for value in values]
         row(label, *values)
     row("Finals not displayed", left["finals_not_displayed"], right["finals_not_displayed"])
+    devices = {**left["metadata"].get("gpu_devices", {}), **right["metadata"].get("gpu_devices", {})}
+    for uuid, name in sorted(devices.items()):
+        lines.append(f"GPU: {name} ({uuid})")
+        key = f"gpu_{uuid}_memory_mib"
+        row("Device VRAM sampled max (MiB)",
+            *[report["stats"].get(key, {}).get("max") for report in (left, right)])
+    for label, report in (("Before", left), ("After", right)):
+        if report["metadata"].get("gpu_sampling_error"):
+            lines.append(f"{label} GPU sampling stopped: {report['metadata']['gpu_sampling_error']}")
+    lines.append("VRAM is device-wide, includes other apps; sampling may miss brief peaks.")
     lines.append("Final subtitle texts: see display events with is_final=true in events.jsonl.")
     return "\n".join(lines)
 

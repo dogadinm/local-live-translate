@@ -9,3 +9,8 @@ wheels/
 # Virtual environments
 .venv
 venv
+# Local media, benchmark runs and converted models
+data/
+runs/
+*.mp4
+*.wav

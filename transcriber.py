@@ -20,10 +20,18 @@ def _can_translate(model_size: str) -> bool:
 class Transcriber:
     """Whisper engine with immutable per-call language and task options."""
 
-    def __init__(self, model_size: str = "large-v3-turbo"):
+    def __init__(self, model_size: str = "large-v3-turbo", compute_type: str = "auto"):
         from faster_whisper import WhisperModel
+        from ctranslate2 import get_supported_compute_types
 
-        device, compute_type = best_device()
+        device, default_type = best_device()
+        if compute_type == "auto":
+            compute_type = default_type
+        else:
+            supported = get_supported_compute_types(device)
+            if compute_type not in supported:
+                raise ValueError(f"Whisper compute type {compute_type!r} is not supported on {device}. "
+                                 f"Supported: {', '.join(sorted(supported))}")
         print(f"[whisper] loading {model_size} on {device} ({compute_type})")
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
         self._can_translate = _can_translate(model_size)

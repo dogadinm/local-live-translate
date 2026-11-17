@@ -48,6 +48,7 @@ def process_rss_bytes():
 
 
 def run_metadata(args):
+    from audio import SEGMENTATION_POLICY
     packages = {}
     for name in ("faster-whisper", "ctranslate2", "numpy"):
         try:
@@ -62,6 +63,8 @@ def run_metadata(args):
                 digest.update(block)
         fingerprint = digest.hexdigest()
     return {"whisper": args.whisper, "source_language": args.src, "target_language": args.tgt,
+            "segmentation_policy": dict(SEGMENTATION_POLICY),
+            "recognition_compute_type_requested": getattr(args, "whisper_compute_type", "auto"),
             "audio_file": args.audio_file, "audio_sha256": fingerprint,
             "out_device": args.out_device, "python": platform.python_version(),
             "platform": platform.platform(), "packages": packages,
@@ -69,7 +72,7 @@ def run_metadata(args):
 
 
 class Metrics:
-    def __init__(self, directory, metadata=None):
+    def __init__(self, directory, metadata=None, *, gpu=False):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         # Never overwrite an earlier measurement.
@@ -90,6 +93,9 @@ class Metrics:
         self._shown_finals = set()
         self._sampler_stop = threading.Event()
         self._sampler = None
+        self._gpu_sampler = None
+        self._gpu_enabled = gpu
+        self._metadata["gpu_sampling"] = "nvidia-smi-device-memory-v1" if gpu else "disabled"
         self.record("run", metadata=self._metadata)
 
     def record(self, kind, **fields):
@@ -167,6 +173,33 @@ class Metrics:
             self._queues = queues
         self._sampler = threading.Thread(target=self._sample_resources, daemon=True)
         self._sampler.start()
+        if self._gpu_enabled:
+            self._gpu_sampler = threading.Thread(target=self._sample_gpu, daemon=True)
+            self._gpu_sampler.start()
+
+    def _sample_gpu(self):
+        from gpu_metrics import NvidiaMemorySampler
+        sampler = NvidiaMemorySampler()
+        while not self._sampler_stop.is_set():
+            try:
+                samples = sampler.sample()
+            except Exception as exc:
+                with self._lock:
+                    if not self._closed and self._processing_ended is None:
+                        self.add_metadata(gpu_sampling_error=str(exc))
+                return  # Optional telemetry must never stop subtitles.
+            with self._lock:
+                if self._closed or self._processing_ended is not None:
+                    return
+                devices = {sample["uuid"]: sample["name"] for sample in samples}
+                if devices != self._metadata.get("gpu_devices"):
+                    self.add_metadata(gpu_devices=devices)
+                for sample in samples:
+                    memory = sample["memory_used_mib"]
+                    if memory is not None:
+                        self._samples[f"gpu_{sample['uuid']}_memory_mib"].append(memory)
+                self.record("gpu_resources", devices=samples)
+            self._sampler_stop.wait(1.0)
 
     def _sample_resources(self):
         previous_time, previous_cpu = time.monotonic(), time.process_time()
@@ -229,7 +262,8 @@ class Metrics:
                              "Display time is Tk label update, not physical screen presentation.",
                              "CPU percent uses one core as 100%; may exceed 100%.",
                              "RAM and queue sizes sampled every 0.5s; brief peaks may be missed.",
-                             "GPU utilization, power and VRAM are not collected.",
+                             "Optional GPU memory is device-wide (includes other apps), sampled about every 1s via nvidia-smi; brief peaks may be missed. Missing values are unavailable, not zero.",
+                             "GPU sampling covers processing after warmup, not model loading. GPU utilization and power are not collected.",
                              "Finals not displayed includes empty recognition, obsolete settings and interruption; it is not a quality score."]}
         temporary = self.directory / "summary.tmp"
         temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -239,6 +273,8 @@ class Metrics:
         self._sampler_stop.set()
         if self._sampler is not None:
             self._sampler.join(timeout=1)
+        if self._gpu_sampler is not None:
+            self._gpu_sampler.join(timeout=2.5)
         with self._lock:
             if self._closed:
                 return

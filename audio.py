@@ -8,6 +8,8 @@ from events import AudioChunk, PhraseMeta, SpeechSegment
 SAMPLE_RATE = 16000
 FRAME = 480             # 30 ms frame
 SILENCE_FLOOR = 0.004
+SEGMENTATION_POLICY = {"version": "pause-aware-v1", "target_ms": 6000,
+                       "max_ms": 8000, "short_pause_ms": 150, "silence_ms": 400}
 
 
 class SpeechSegmenter:
@@ -16,26 +18,36 @@ class SpeechSegmenter:
     Waiting for a pause before showing anything costs seconds of dead time, so
     the buffer is also handed out every `partial_ms` mid-phrase. Those partials
     are drafts of the same phrase and get rewritten on screen; the final one,
-    cut on silence, is the clean version.
+    cut on silence, is the final version. After six seconds a short pause can
+    end the phrase; eight seconds is a hard cap (rounded up to a 30 ms frame).
     """
 
     def __init__(
         self,
         silence_ms=400,
         min_speech_ms=350,
-        max_speech_ms=6000,
+        max_speech_ms=8000,
         pad_ms=250,
         partial_ms=800,
         min_partial_ms=1000,
+        target_speech_ms=6000,
+        short_pause_ms=150,
     ):
+        if (min(silence_ms, min_speech_ms, max_speech_ms, partial_ms,
+                min_partial_ms, target_speech_ms, short_pause_ms) <= 0
+                or pad_ms < 0 or short_pause_ms > silence_ms):
+            raise ValueError("Invalid speech segmentation durations")
         self.silence_frames = silence_ms // 30
+        self.short_pause_frames = (short_pause_ms + 29) // 30
         self.partial_frames = partial_ms // 30
         self.min_samples = min_speech_ms * SAMPLE_RATE // 1000
         self.min_partial_samples = min_partial_ms * SAMPLE_RATE // 1000
         self.max_samples = max_speech_ms * SAMPLE_RATE // 1000
+        self.target_samples = min(target_speech_ms, max_speech_ms) * SAMPLE_RATE // 1000
         self._pre = deque(maxlen=max(1, pad_ms // 30))
         self._tail = np.zeros(0, dtype=np.float32)
         self._buf: list[np.ndarray] = []
+        self._buffer_samples = 0
         self._speech = False
         self._speech_samples = 0
         self._silence_run = 0
@@ -99,6 +111,7 @@ class SpeechSegmenter:
             if not self._speech:
                 self._speech = True
                 self._buf = list(self._pre)  # pre-roll so the first word survives
+                self._buffer_samples = sum(len(f) for f in self._buf)
                 self._phrase_id += 1
                 self._revision = 0
                 self._phrase_start = self._origin + (
@@ -106,10 +119,11 @@ class SpeechSegmenter:
                 ) / SAMPLE_RATE
             self._pre.clear()
             self._buf.append(frame)
+            self._buffer_samples += len(frame)
             self._speech_samples += len(frame)
             self._silence_run = 0
             self._since_partial += 1
-            if sum(len(f) for f in self._buf) >= self.max_samples:
+            if self._buffer_samples >= self.max_samples:
                 return self._flush()
             if (
                 allow_partial
@@ -123,9 +137,13 @@ class SpeechSegmenter:
         self._pre.append(frame)
         if self._speech:
             self._buf.append(frame)
+            self._buffer_samples += len(frame)
             self._silence_run += 1
             self._since_partial += 1
-            if self._silence_run >= self.silence_frames:
+            if (self._silence_run >= self.silence_frames
+                    or (self._buffer_samples >= self.target_samples
+                        and self._silence_run >= self.short_pause_frames)
+                    or self._buffer_samples >= self.max_samples):
                 return self._flush()
         return None
 
@@ -150,9 +168,12 @@ class SpeechSegmenter:
         # it, so clicks and notification blips get dropped
         speech_samples = self._speech_samples
         result = self._emit(True) if self._buf and speech_samples >= self.min_samples else None
-        if not self._silence_run:
-            self._pre.clear()  # a forced cut must not reuse old mid-phrase silence
+        # Frames already included in a final must not reappear in the next one.
+        # New idle frames will refill pre-roll before the next speech onset.
+        if result is not None or not self._silence_run:
+            self._pre.clear()
         self._buf = []
+        self._buffer_samples = 0
         self._speech = False
         self._speech_samples = 0
         self._silence_run = 0

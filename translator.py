@@ -6,6 +6,9 @@ from transformers import NllbTokenizer  # tokenizer only — no torch needed
 
 from device import best_device
 from langs import flores
+from translation_text import translation_units
+
+TRANSLATION_POLICY = "english-sentence-groups-v1-beam2"
 
 CACHE_DIR = Path.home() / ".cache" / "live_translate" / "nllb-ct2"
 
@@ -58,16 +61,24 @@ class Translator:
 
         # NLLB source format is [src_lang] tokens </s>; built explicitly so we do
         # not depend on the tokenizer's mutable src_lang state across threads
-        ids = self.tokenizer.encode(text, add_special_tokens=False)
-        tokens = [src] + self.tokenizer.convert_ids_to_tokens(ids) + ["</s>"]
+        units = translation_units(text, src_iso)
+        tokens = []
+        for unit in units:
+            ids = self.tokenizer.encode(unit, add_special_tokens=False)
+            tokens.append([src] + self.tokenizer.convert_ids_to_tokens(ids) + ["</s>"])
 
         metrics = getattr(self, "metrics", None)
         with metrics.measure(metric_stage) if metrics else nullcontext():
             result = self.translator.translate_batch(
-                [tokens],
-                target_prefix=[[tgt]],
+                tokens,
+                target_prefix=[[tgt] for _ in tokens],
                 max_decoding_length=200,
-                beam_size=2,  # 2 = good speed/quality balance for real-time
+                beam_size=2,
             )
-        out = self.tokenizer.convert_tokens_to_ids(result[0].hypotheses[0])
-        return self.tokenizer.decode(out, skip_special_tokens=True).strip()
+        if len(result) != len(units):
+            raise RuntimeError("Translation result count does not match sentence groups")
+        translated = []
+        for item in result:
+            out = self.tokenizer.convert_tokens_to_ids(item.hypotheses[0])
+            translated.append(self.tokenizer.decode(out, skip_special_tokens=True).strip())
+        return " ".join(translated)
