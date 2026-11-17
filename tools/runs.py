@@ -1,4 +1,5 @@
-"""Read run directories written by live_translate or by the legacy app."""
+"""Read run directories written by live_translate, including runs made by the
+app before the rewrite (git tag baseline-v1), such as runs/quality-01."""
 import json
 from pathlib import Path
 
@@ -36,5 +37,5 @@ def describe(summary: dict) -> str:
     if "profile" in meta:
         profile = meta["profile"]
         return (f"{profile['name']}: {profile.get('mode', 'phrases')}, "
-                f"{profile['asr_model']} + {profile['mt']}, vad={profile['vad']}")
-    return f"legacy: {meta.get('whisper')} {meta.get('recognition_compute_type', '')} + nllb"
+                f"{profile['asr_model']} + {profile['mt']}")
+    return f"baseline-v1: {meta.get('whisper')} {meta.get('recognition_compute_type', '')} + nllb"

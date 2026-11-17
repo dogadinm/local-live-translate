@@ -38,33 +38,3 @@ class SileroVad:
         prob, self._h, self._c = self._session.run(None, {"input": window, "h": self._h, "c": self._c})
         self._context = window[0, -self._context_samples:]
         return float(prob[0])
-
-
-class EnergyVad:
-    """Loudness against an adaptive noise floor. No model, but fooled by music.
-
-    The floor falls fast and rises slowly, so steady hiss gets learned while
-    speech never raises the bar mid-phrase. Returns 1.0 or 0.0.
-    """
-    frame_samples = 480
-
-    def __init__(self, floor: float = 0.004, ratio: float = 3.0):
-        self.floor = floor
-        self.ratio = ratio
-        self.reset()
-
-    def reset(self) -> None:
-        self._noise = 0.003
-
-    def __call__(self, frame: np.ndarray) -> float:
-        rms = float(np.sqrt(np.mean(np.square(frame, dtype=np.float64))))
-        self._noise += (0.10 if rms < self._noise else 0.001) * (rms - self._noise)
-        return 1.0 if rms > max(self._noise * self.ratio, self.floor) else 0.0
-
-
-def create(name: str) -> Vad:
-    if name == "silero":
-        return SileroVad()
-    if name == "energy":
-        return EnergyVad()
-    raise ValueError(f"Unknown VAD {name!r}")

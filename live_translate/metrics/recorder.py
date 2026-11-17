@@ -1,7 +1,7 @@
 """Opt-in run recording: events.jsonl (timings + final texts) and summary.json.
 
-Stat names match the legacy recorder where the meaning is the same, so
-tools.compare_runs can put old and new runs side by side.
+Stat names match the recorder before the rewrite (tag baseline-v1) where the
+meaning is the same, so tools.compare_runs can put old and new runs side by side.
 """
 import ctypes
 import hashlib

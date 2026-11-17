@@ -1,4 +1,4 @@
-"""Side-by-side speed and resource numbers for runs (new and legacy formats).
+"""Side-by-side speed and resource numbers for runs (current and baseline-v1 formats).
 
     python -m tools.compare_runs runs/before runs/after
 

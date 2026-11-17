@@ -162,10 +162,10 @@ class AppTests(unittest.TestCase):
                 write_wav(wav, TWO_PHRASES)
                 metrics = Recorder(Path(temp) / "run", {"realtime": False}, gpu=False)
                 output = ConsoleOutput()
-                profile = replace(PROFILE, vad="energy", mode=mode)
+                profile = replace(PROFILE, mode=mode)
                 app = App(profile, FileAudioSource(wav, realtime=False), output, Settings("en", "ru"),
                           recognizer_factory=FakeRecognizer, translator_factory=FakeTranslator,
-                          metrics=metrics)
+                          metrics=metrics, make_vad=LoudnessVad)
                 thread = threading.Thread(target=app.run)
                 thread.start()
                 thread.join(10)

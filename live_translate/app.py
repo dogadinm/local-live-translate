@@ -34,12 +34,13 @@ class App:
     def __init__(self, profile: Profile, source: AudioSource, output: Output, settings: Settings, *,
                  recognizer_factory: Callable[[], Recognizer],
                  translator_factory: Callable[[], Translator],
-                 metrics=None, warmup: bool = True):
+                 metrics=None, warmup: bool = True, make_vad: Callable | None = None):
         self.profile = profile
         self.source = source
         self.output = output
         self.metrics = metrics
         self.warmup = warmup
+        self._make_vad = make_vad  # None: Silero. Tests pass a deterministic stand-in.
         self._recognizer_factory = recognizer_factory
         self._translator_factory = translator_factory
         self._settings = settings
@@ -123,7 +124,8 @@ class App:
                     engine.warmup()
         self.pipeline = create_pipeline(self.profile, recognizer, translator, get_settings=self.settings,
                                         on_subtitle=self._show, on_detected=self._detected,
-                                        on_finished=self._finished, metrics=self.metrics)
+                                        on_finished=self._finished, metrics=self.metrics,
+                                        make_vad=self._make_vad)
         if self._stop.is_set():
             return
         self.output.status("Listening…")

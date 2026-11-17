@@ -123,15 +123,7 @@ class SegmenterTests(unittest.TestCase):
 
 
 class VadTests(unittest.TestCase):
-    def test_energy_vad_learns_noise_floor(self):
-        from live_translate.audio.vad import EnergyVad
-        vad = EnergyVad()
-        rng = np.random.default_rng(0)
-        noise = [vad(0.002 * rng.standard_normal(480).astype(np.float32)) for _ in range(50)]
-        self.assertEqual(sum(noise[10:]), 0.0)
-        self.assertEqual(vad(speech(0.03)), 1.0)
-
-    def test_silero_tells_silence_from_tone_bursts(self):
+    def test_silero_reports_silence_and_rejects_wrong_frames(self):
         try:
             from live_translate.audio.vad import SileroVad
             vad = SileroVad()

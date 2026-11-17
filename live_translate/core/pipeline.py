@@ -21,9 +21,8 @@ from functools import partial
 import numpy as np
 
 from ..asr.base import Recognizer
-from ..audio import vad as vad_module
 from ..audio.segmenter import Segmenter, segmenter_factory
-from ..audio.vad import Vad
+from ..audio.vad import SileroVad, Vad
 from ..events import (SAMPLE_RATE, AudioChunk, AudioStreamEnded, Phrase, Recognition, Settings,
                       Subtitle, Utterance, Word)
 from ..mt.base import Translator
@@ -54,7 +53,7 @@ class BasePipeline:
         self._on_subtitle = on_subtitle
         self._on_detected = on_detected or (lambda language, settings: None)
         self._on_finished = on_finished or (lambda: None)
-        self._make_vad = make_vad or (lambda: vad_module.create(profile.vad))
+        self._make_vad = make_vad or SileroVad
         self.scheduler = Scheduler(
             dict.fromkeys([recognizer.device, translator.device]),
             max_final_lag_s=profile.max_final_lag_s, max_draft_age_s=profile.max_draft_age_s,

@@ -116,6 +116,6 @@ def main(argv=None):
     app = App(profile, source, output, Settings(args.src, args.tgt),
               recognizer_factory=lambda: make_recognizer(profile),
               translator_factory=lambda: make_translator(profile), metrics=metrics)
-    print(f"[profile] {profile.name}  asr={profile.asr_model}  mt={profile.mt}  vad={profile.vad}")
+    print(f"[profile] {profile.name}  mode={profile.mode}  asr={profile.asr_model}  mt={profile.mt}")
     app.run()
     return 0 if app.completed.is_set() or not args.audio_file else 1

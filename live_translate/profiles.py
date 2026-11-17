@@ -64,7 +64,6 @@ class StreamConfig:
 class Profile:
     name: str
     mode: str = "phrases"               # phrases | stream
-    vad: str = "silero"                 # silero | energy
     segmenter: SegmenterConfig = field(default_factory=SegmenterConfig)
     stream: StreamConfig = field(default_factory=StreamConfig)
 
@@ -91,8 +90,6 @@ class Profile:
     def __post_init__(self):
         if self.mode not in ("phrases", "stream"):
             raise ValueError(f"Unknown mode {self.mode!r}")
-        if self.vad not in ("silero", "energy"):
-            raise ValueError(f"Unknown VAD {self.vad!r}")
         if self.mt not in ("nllb", "opus"):
             raise ValueError(f"Unknown translator {self.mt!r}")
         if min(self.asr_beam, self.asr_draft_beam, self.mt_beam) < 1:

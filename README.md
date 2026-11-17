@@ -103,7 +103,8 @@ python -m tools.evaluate     runs/before-01 runs/x-01    # WER (recognition), ch
   the subtitles occupy. This is the number that has to shrink for a laptop.
 - `--fast` runs give the same final-quality numbers in a fraction of the
   time, but their latencies mean nothing.
-- Both tools read runs from the legacy app too.
+- Both tools also read runs made before the rewrite (git tag `baseline-v1`),
+  e.g. `runs/quality-01`.
 - Run each configuration more than once; GPU timings vary between runs.
 
 ## Layout
@@ -114,7 +115,7 @@ live_translate/
   profiles.py      hardware profiles and --set overrides
   app.py, cli.py   lifecycle and command line
   core/            scheduler.py (who runs what next), pipeline.py (the stages)
-  audio/           sources (loopback, file), vad (Silero, energy), segmenter
+  audio/           sources (loopback, file), vad (Silero), segmenter
   asr/             whisper.py
   mt/              nllb.py, opus.py
   text/            agreement.py (confirm words), sentences.py (sentence boundaries)
@@ -122,8 +123,7 @@ live_translate/
   metrics/         run recorder, nvidia-smi sampler
 tools/             evaluate, compare_runs, convert_nllb, prepare_opus, convert_audio
 tests/             python -m unittest discover -s tests -t .
-data/              benchmark audio and reference (git-ignored)
-legacy/            the previous app, kept for comparison until it is retired
+data/              benchmark audio (git-ignored) and reference texts
 ```
 
 ## Tests
