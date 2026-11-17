@@ -81,7 +81,8 @@ python -m live_translate --list-devices
 | `--fast` | With `--audio-file`: as fast as possible, no drafts. Quick quality checks in phrases mode; stream mode depends on timing, measure it in real time |
 | `--headless` | No window: final subtitles go to the console |
 | `--metrics DIR` | Record timings, resources and final texts to a new directory |
-| `--out-device` | Capture a specific output device |
+| `--out-device` | System audio of a specific output device |
+| `--input-device` | A microphone or virtual device (BlackHole, VB-CABLE) instead of system audio; `default` follows the default input |
 
 In the window: **Source** and **Translate to** pickers, drag with the mouse,
 `Esc` or `✕` to quit.
@@ -115,7 +116,7 @@ live_translate/
   profiles.py      hardware profiles and --set overrides
   app.py, cli.py   lifecycle and command line
   core/            scheduler.py (who runs what next), pipeline.py (the stages)
-  audio/           sources (loopback, file), vad (Silero), segmenter
+  audio/           sources (file), capture (system audio, input devices), vad (Silero), segmenter
   asr/             whisper.py
   mt/              nllb.py, opus.py
   text/            agreement.py (confirm words), sentences.py (sentence boundaries)
@@ -140,10 +141,25 @@ replaced by test doubles. The Silero test runs if onnxruntime is installed.
 Whisper: MIT. OPUS-MT: CC-BY 4.0. **NLLB-200: CC-BY-NC 4.0, non-commercial
 use only.** Silero VAD: MIT.
 
+## Platforms
+
+Developed and measured on **Windows + NVIDIA**. Everything platform-specific
+sits behind an interface, so another platform means adding an
+implementation, not changing the pipeline:
+
+| Part | Where | Windows | Linux | macOS |
+|---|---|---|---|---|
+| System audio | `audio/capture.py` | ✅ WASAPI loopback | written, untested (Pulse/PipeWire monitor) | ❌ use `--input-device` with BlackHole; a ScreenCaptureKit source would go here |
+| Microphone / virtual device | `audio/capture.py` | ✅ | written, untested | written, untested |
+| Recognition, translation | `asr/`, `mt/` via `devices.py` | ✅ CUDA, CPU | CUDA, CPU (untested) | CPU only with CTranslate2; Metal needs a whisper.cpp / llama.cpp backend |
+| Subtitle window | `ui/overlay.py` (Tk) | ✅ | untested | untested |
+| Memory metrics | `metrics/recorder.py` | current | current (/proc) | peak (recorded as such) |
+
+Next for other GPUs: a whisper.cpp backend (Vulkan for AMD/Intel, Metal for
+Mac), to be measured against faster-whisper on NVIDIA first.
+
 ## Limits
 
-- **Windows only for system audio.** Capture uses WASAPI loopback. File input
-  works anywhere.
 - **All system audio at once**, not a chosen application.
 - Whisper always encodes a 30 s window, however short the audio is. That is
   why drafts are costly, and why they only run in spare time.

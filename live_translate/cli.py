@@ -23,9 +23,12 @@ def parse_args(argv=None):
     parser.add_argument("--metrics", metavar="DIR", help="Record timings, resources and final texts to DIR")
     parser.add_argument("--show-profile", action="store_true", help="Print the effective profile and exit")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--out-device", help="Capture this output device instead of the default one")
+    source.add_argument("--out-device", help="System audio of this output device instead of the default one")
+    source.add_argument("--input-device", metavar="NAME",
+                        help="Capture a microphone or virtual device (BlackHole, VB-CABLE) instead of "
+                             "system audio; 'default' follows the default input")
     source.add_argument("--audio-file", help="Read a PCM16 mono 16 kHz WAV instead of system audio")
-    source.add_argument("--list-devices", action="store_true", help="List output devices and exit")
+    source.add_argument("--list-devices", action="store_true", help="List capture devices and exit")
     parser.add_argument("--fast", action="store_true",
                         help="With --audio-file: read as fast as possible instead of in real time. "
                              "Drafts are disabled; use it to measure final quality quickly")
@@ -38,6 +41,17 @@ def build_profile(args):
         profile = replace(profile, segmenter=replace(profile.segmenter, draft_every_ms=0),
                           max_final_lag_s=1e9)
     return profile
+
+
+def make_source(args):
+    """The one place that picks where audio comes from."""
+    from .audio.sources import FileAudioSource
+    if args.audio_file:
+        return FileAudioSource(args.audio_file, realtime=not args.fast)
+    from .audio.capture import InputDeviceSource, SystemAudioSource
+    if args.input_device:
+        return InputDeviceSource(None if args.input_device == "default" else args.input_device)
+    return SystemAudioSource(device_name=args.out_device)
 
 
 def make_recognizer(profile):
@@ -64,7 +78,7 @@ def main(argv=None):
             stream.reconfigure(errors="replace")
     args = parse_args(argv)
     if args.list_devices:
-        from .audio.sources import list_devices
+        from .audio.capture import list_devices
         list_devices()
         return 0
     for name, code in (("--tgt", args.tgt), ("--src", args.src)):
@@ -84,11 +98,9 @@ def main(argv=None):
         print(json.dumps(as_dict(profile), indent=2))
         return 0
 
-    from .audio.sources import FileAudioSource, SystemLoopbackSource
     try:
-        source = (FileAudioSource(args.audio_file, realtime=not args.fast) if args.audio_file
-                  else SystemLoopbackSource(device_name=args.out_device))
-    except (OSError, ValueError, wave.Error, EOFError) as exc:
+        source = make_source(args)
+    except (OSError, ValueError, RuntimeError, wave.Error, EOFError) as exc:
         print(f"Invalid audio source: {exc}", file=sys.stderr)
         return 2
 
@@ -98,7 +110,8 @@ def main(argv=None):
         metadata = {"profile": as_dict(profile), "source_language": args.src, "target_language": args.tgt,
                     "audio_file": args.audio_file, "realtime": not args.fast,
                     "audio_sha256": file_sha256(args.audio_file) if args.audio_file else None,
-                    "out_device": args.out_device, "headless": args.headless, **environment()}
+                    "out_device": args.out_device, "input_device": args.input_device,
+                    "headless": args.headless, **environment()}
         try:
             metrics = Recorder(args.metrics, metadata)
         except OSError as exc:

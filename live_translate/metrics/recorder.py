@@ -9,6 +9,7 @@ import json
 import math
 import os
 import platform
+import sys
 import threading
 import time
 from collections import Counter, defaultdict
@@ -33,13 +34,24 @@ def distribution(values):
             "total": sum(values)}
 
 
+def rss_kind() -> str:
+    """What rss_mb means on this platform (recorded in run metadata)."""
+    return "peak" if sys.platform == "darwin" else "current"
+
+
 def process_rss_bytes() -> int | None:
-    if os.name != "nt":
+    """Resident memory of this process: current on Windows/Linux, peak on macOS."""
+    if sys.platform.startswith("linux"):
         try:
-            import resource
-            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
-        except ImportError:
+            with open("/proc/self/statm") as statm:
+                return int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
             return None
+    if sys.platform == "darwin":
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS
+    if os.name != "nt":
+        return None
     from ctypes import wintypes
 
     class MemoryCounters(ctypes.Structure):
@@ -75,7 +87,8 @@ def environment() -> dict:
         except PackageNotFoundError:
             packages[name] = None
     return {"python": platform.python_version(), "platform": platform.platform(),
-            "processor": platform.processor(), "cpu_count": os.cpu_count(), "packages": packages}
+            "processor": platform.processor(), "cpu_count": os.cpu_count(), "packages": packages,
+            "rss": rss_kind()}
 
 
 class Recorder:

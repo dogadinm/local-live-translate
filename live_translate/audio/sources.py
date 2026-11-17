@@ -1,6 +1,9 @@
-"""Audio producers. Every source emits contiguous mono float32 at 16 kHz."""
+"""Audio producers. Every source emits contiguous mono float32 at 16 kHz.
+
+Platform-independent parts live here (the protocol, the threaded base and
+WAV files). Capture from sound devices is in capture.py.
+"""
 import queue
-import sys
 import threading
 import time
 import wave
@@ -110,65 +113,3 @@ class FileAudioSource(_ThreadedSource):
                     return
                 if not self._publish(chunk):
                     return
-
-
-def _import_soundcard():
-    """Import first, then initialize COM in the capture thread on Windows."""
-    import soundcard as sc
-
-    if sys.platform == "win32":
-        import ctypes
-        ctypes.windll.ole32.CoInitializeEx(None, 0)
-    return sc
-
-
-class SystemLoopbackSource(_ThreadedSource):
-    """Capture the Windows output mix, following the default output device."""
-
-    def __init__(self, device_name: str | None = None, queue_size: int = 20):
-        super().__init__(queue_size)
-        self._pinned = device_name
-        self.device_name = device_name or "..."
-
-    def _run(self) -> None:
-        sc = _import_soundcard()
-        while not self._stop.is_set():
-            self._stream_id = uuid4().hex
-            reason, error = "device_changed", None
-            try:
-                target = self._pinned or str(sc.default_speaker().name)
-                mic = sc.get_microphone(target, include_loopback=True)
-                self.device_name = target
-                print(f"[audio] listening to: {target}")
-                with mic.recorder(samplerate=SAMPLE_RATE, blocksize=BLOCK) as rec:
-                    origin = checked = time.monotonic()
-                    offset = 0
-                    while not self._stop.is_set():
-                        data = rec.record(numframes=BLOCK)
-                        mono = data.mean(axis=1) if data.ndim > 1 else data
-                        chunk = AudioChunk(self._stream_id, origin + offset / SAMPLE_RATE,
-                                           SAMPLE_RATE, mono.astype(np.float32))
-                        offset += len(chunk.samples)
-                        if not self._publish(chunk, live=True):
-                            return
-                        if self._pinned is None and time.monotonic() - checked > 2:
-                            checked = time.monotonic()
-                            if str(sc.default_speaker().name) != target:
-                                break
-            except Exception as exc:
-                reason, error = "error", str(exc)
-                print(f"[audio] {exc} — retrying in 2s")
-            # Recorder is closed before waiting for space to publish the boundary.
-            if not self._publish(AudioStreamEnded(self._stream_id, reason, error=error)):
-                return
-            if error and self._stop.wait(2):
-                return
-
-
-def list_devices():
-    sc = _import_soundcard()
-    default = str(sc.default_speaker().name)
-    print("Output devices (audio is captured from one of these):\n")
-    for speaker in sc.all_speakers():
-        mark = " <- default" if str(speaker.name) == default else ""
-        print(f"  {speaker.name}{mark}")
