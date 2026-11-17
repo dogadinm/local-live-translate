@@ -51,6 +51,7 @@ class App:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self.pipeline: BasePipeline | None = None
+        self._engines: list = []  # loaded models; closed on stop
         self.completed = threading.Event()
         output.on_source_change = self.set_source_language
         output.on_target_change = self.set_target_language
@@ -107,16 +108,25 @@ class App:
         if self.metrics:
             self.metrics.close()
         self._to_sinks("close")
+        for engine in self._engines:  # e.g. stop a llama-server child process
+            close = getattr(engine, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception as exc:
+                    print(f"[engine] close failed: {exc}")
 
     def _start(self) -> None:
         self.output.status("Loading speech recognition…")
         with self._measure("load_recognition"):
             recognizer = self._recognizer_factory()
+        self._engines.append(recognizer)
         if self._stop.is_set():
             return
         self.output.status("Loading translation…")
         with self._measure("load_translation"):
             translator = self._translator_factory()
+        self._engines.append(translator)
         if self.metrics:
             self.metrics.add_metadata(recognizer=recognizer.describe(), translator=translator.describe())
         if self.warmup:

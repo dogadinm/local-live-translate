@@ -92,6 +92,10 @@ def make_recognizer(profile):
 
 
 def make_translator(profile):
+    if profile.mt == "llm":
+        from .mt.llm import LlmTranslator
+        return LlmTranslator(profile.mt_model, device=profile.mt_device, context_sentences=profile.mt_context,
+                             threads=profile.mt_cpu_threads if profile.mt_device == "cpu" else 0)
     if profile.mt == "opus":
         from .mt.opus import OpusTranslator
         return OpusTranslator(profile.mt_model, device=profile.mt_device, compute_type=profile.mt_compute_type,

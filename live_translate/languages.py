@@ -62,3 +62,20 @@ def picker_items() -> list[tuple[str, str]]:
         ((iso, name) for iso, (_, name) in LANGUAGES.items()),
         key=lambda pair: pair[1].lower(),
     )
+
+
+# English names, for prompting language models.
+ENGLISH_NAMES = {
+    "ru": "Russian", "en": "English", "cs": "Czech", "uk": "Ukrainian", "pl": "Polish", "sk": "Slovak",
+    "de": "German", "fr": "French", "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch",
+    "sv": "Swedish", "da": "Danish", "no": "Norwegian", "fi": "Finnish", "hu": "Hungarian",
+    "ro": "Romanian", "bg": "Bulgarian", "sr": "Serbian", "hr": "Croatian", "sl": "Slovenian",
+    "el": "Greek", "tr": "Turkish", "he": "Hebrew", "ar": "Arabic", "fa": "Persian", "hi": "Hindi",
+    "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "vi": "Vietnamese", "th": "Thai",
+    "id": "Indonesian", "be": "Belarusian", "kk": "Kazakh", "lt": "Lithuanian", "lv": "Latvian",
+    "et": "Estonian", "ca": "Catalan",
+}
+
+
+def english_name(iso: str | None) -> str | None:
+    return ENGLISH_NAMES.get(iso or "")

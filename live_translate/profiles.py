@@ -76,8 +76,9 @@ class Profile:
     asr_context: bool = False           # prompt Whisper with the previous final
     asr_cpu_threads: int = 0            # 0 = library default
 
-    mt: str = "nllb"                    # nllb | opus
-    mt_model: str = ""                  # "" = the backend's default directory
+    mt: str = "nllb"                    # nllb | opus | llm
+    mt_model: str = ""                  # nllb/opus: model directory ("" = default); llm: catalog key
+    mt_context: int = 0                 # llm: previous sentences shown as context
     mt_device: str = "auto"
     mt_compute_type: str = "auto"
     mt_beam: int = 2
@@ -90,8 +91,12 @@ class Profile:
     def __post_init__(self):
         if self.mode not in ("phrases", "stream"):
             raise ValueError(f"Unknown mode {self.mode!r}")
-        if self.mt not in ("nllb", "opus"):
+        if self.mt not in ("nllb", "opus", "llm"):
             raise ValueError(f"Unknown translator {self.mt!r}")
+        if self.mt == "llm" and not self.mt_model:
+            raise ValueError("mt=llm needs mt_model=<key>; see python -m tools.prepare_llm --list")
+        if self.mt_context < 0:
+            raise ValueError("mt_context must not be negative")
         if min(self.asr_beam, self.asr_draft_beam, self.mt_beam) < 1:
             raise ValueError("Beam sizes must be at least 1")
         if self.max_final_lag_s <= 0 or self.max_draft_age_s <= 0:
@@ -133,17 +138,22 @@ def _coerce(raw: str, current):
 
 
 def with_overrides(profile: Profile, assignments: list[str]) -> Profile:
-    """Apply `field=value` / `segmenter.field=value` strings to a profile."""
+    """Apply `field=value` / `segmenter.field=value` strings to a profile.
+
+    All assignments are applied first and validated once at the end, so
+    settings that depend on each other (mt=llm + mt_model=...) can be given
+    in any order.
+    """
+    values = as_dict(profile)
     for assignment in assignments:
         key, sep, raw = assignment.partition("=")
         if not sep:
             raise ValueError(f"Expected field=value, got {assignment!r}")
-        path = key.strip().split(".")
-        profile = _set(profile, path, raw.strip())
-    return profile
+        _assign(profile, values, key.strip().split("."), raw.strip())
+    return _build(type(profile), profile, values)
 
 
-def _set(obj, path, raw):
+def _assign(obj, values: dict, path: list[str], raw: str) -> None:
     names = {f.name for f in fields(obj)}
     if path[0] not in names:
         raise ValueError(f"Unknown setting {path[0]!r}. Known: {', '.join(sorted(names))}")
@@ -151,10 +161,18 @@ def _set(obj, path, raw):
     if len(path) > 1:
         if not is_dataclass(current):
             raise ValueError(f"{path[0]!r} has no nested settings")
-        return replace(obj, **{path[0]: _set(current, path[1:], raw)})
-    if is_dataclass(current):
+        _assign(current, values[path[0]], path[1:], raw)
+    elif is_dataclass(current):
         raise ValueError(f"Set a field inside {path[0]!r}, e.g. {path[0]}.<field>=...")
-    return replace(obj, **{path[0]: _coerce(raw, current)})
+    else:
+        values[path[0]] = _coerce(raw, current)
+
+
+def _build(cls, template, values: dict):
+    """Rebuild a (nested) dataclass from values; validation runs here, once per level."""
+    return cls(**{name: (_build(type(getattr(template, name)), getattr(template, name), value)
+                         if is_dataclass(getattr(template, name)) else value)
+                  for name, value in values.items()})
 
 
 def as_dict(profile: Profile) -> dict:

@@ -117,3 +117,35 @@ class HardwareTests(unittest.TestCase):
         hardware = detect()
         self.assertTrue(hardware.has("cpu"))
         self.assertEqual([a.name for a in hardware.accelerators], ["cuda", "vulkan", "metal", "cpu"])
+
+
+class ReviewTests(unittest.TestCase):
+    def make_run(self, root, name, texts, sources=("One.", "Two.")):
+        run = Path(root) / name
+        run.mkdir()
+        (run / "summary.json").write_text(json.dumps({"metadata": {"profile": {"name": "retranslate", "mt": name}}}))
+        with (run / "events.jsonl").open("w", encoding="utf-8") as f:
+            for i, (source, text) in enumerate(zip(sources, texts)):
+                f.write(json.dumps({"event": "display", "meta": {"phrase_id": i + 1, "is_final": True,
+                                                                 "started_at": float(i)},
+                                    "source_text": source, "text": text}) + "\n")
+        return str(run)
+
+    def test_identical_translations_are_merged_and_systems_hidden_in_markup(self):
+        from tools.review import build
+        with tempfile.TemporaryDirectory() as temp:
+            a = self.make_run(temp, "a", ["Раз.", "Два."])
+            b = self.make_run(temp, "b", ["Раз.", "Двa!"])
+            page = build(Path(temp) / "review", [a, b]).read_text(encoding="utf-8")
+            data = json.loads(page.split("const DATA = ", 1)[1].split(";\n", 1)[0])
+        self.assertEqual(data["systems"], ["a", "b"])
+        self.assertEqual([len(item["candidates"]) for item in data["items"]], [1, 2])
+        self.assertEqual(data["items"][0]["candidates"][0]["systems"], ["a", "b"])
+
+    def test_runs_with_different_sentences_are_rejected(self):
+        from tools.review import build
+        with tempfile.TemporaryDirectory() as temp:
+            a = self.make_run(temp, "a", ["Раз.", "Два."])
+            b = self.make_run(temp, "b", ["Раз.", "Два."], sources=("One.", "Other."))
+            with self.assertRaises(SystemExit):
+                build(Path(temp) / "review", [a, b])

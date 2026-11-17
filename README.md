@@ -61,6 +61,17 @@ python -m tools.convert_nllb                  # NLLB-200 600M -> int8 CTranslate
 Whisper weights download on first run. Optional, for the OPUS-MT translator:
 `python -m tools.prepare_opus en-ru`.
 
+Optional, for a language-model translator (llama.cpp):
+
+```
+python -m tools.prepare_llm --list                  # pinned models and builds
+python -m tools.prepare_llm translategemma-4b       # llama.cpp CUDA build + model, SHA-256 checked
+python -m live_translate --set mt=llm --set mt_model=translategemma-4b
+```
+
+The app starts `llama-server` itself on a free localhost port and stops it
+on exit. `--set mt_context=2` shows the model the two previous sentences.
+
 ## Run
 
 ```
@@ -96,6 +107,23 @@ In the window: **Source** and **Translate to** pickers, drag with the mouse,
 `http://127.0.0.1:8765/` (append `?size=48` for bigger text), size it to the
 canvas. The background is transparent; it shows the same two lines as the
 window. Combine with `--headless` if you do not want the window as well.
+
+## Comparing translators
+
+`tools.retranslate` feeds the recognised sentences of an existing run to
+another translator, so every translator gets identical input and chrF
+differences come from translation alone:
+
+```
+python -m tools.retranslate runs/stream-03 runs/mt-gemma --set mt=llm --set mt_model=translategemma-4b
+python -m tools.evaluate runs/stream-03 runs/mt-gemma
+python -m tools.review runs/review-01 runs/mt-nllb runs/mt-gemma ...   # blind A/B page
+```
+
+chrF against a single reference misses meaning errors (OPUS scored well
+while turning "tanking" into "dancing"), and the Russian reference was
+written by a language model, which may favour LLM-style output. The
+blind review by a native speaker is the deciding measurement.
 
 ## Measuring changes
 
@@ -135,7 +163,8 @@ live_translate/
   ui/              overlay (Tk), console, lines.py (what is on screen, shared)
   sinks/           extra outputs: srt.py (.srt file), obs.py (OBS browser source)
   metrics/         run recorder, nvidia-smi sampler
-tools/             evaluate, compare_runs, convert_nllb, prepare_opus, convert_audio
+tools/             evaluate, compare_runs, retranslate, review (blind A/B page),
+                   prepare_llm, convert_nllb, prepare_opus, convert_audio
 tests/             python -m unittest discover -s tests -t .
 data/              benchmark audio (git-ignored) and reference texts
 ```
@@ -152,7 +181,8 @@ replaced by test doubles. The Silero test runs if onnxruntime is installed.
 ## Licences of the models
 
 Whisper: MIT. OPUS-MT: CC-BY 4.0. **NLLB-200: CC-BY-NC 4.0, non-commercial
-use only.** Silero VAD: MIT.
+use only.** Silero VAD: MIT. LLM translators: EuroLLM Apache 2.0, TranslateGemma
+Gemma terms of use, Hunyuan-MT Tencent licence (not reviewed); llama.cpp MIT.
 
 ## Platforms
 
