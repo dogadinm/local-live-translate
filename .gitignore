@@ -10,7 +10,8 @@ wheels/
 .venv
 venv
 # Local media, benchmark runs and converted models
-data/
+data/*
+!data/reference/
 runs/
 *.mp4
 *.wav

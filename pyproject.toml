@@ -1,7 +1,19 @@
 [project]
 name = "live-translate"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Local live subtitles: system audio -> speech recognition -> translation"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "faster-whisper==1.2.1",
+    "ctranslate2==4.8.1",
+    "nvidia-cublas-cu12==12.6.4.1; sys_platform == 'win32'",
+    "onnxruntime==1.23.2",
+    "tokenizers==0.23.1",
+    "sentencepiece==0.2.2",
+    "numpy==2.2.6",
+    "SoundCard==0.4.6",
+]
+
+[project.scripts]
+live-translate = "live_translate.cli:main"

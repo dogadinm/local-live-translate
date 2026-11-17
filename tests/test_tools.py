@@ -1,0 +1,84 @@
+import json
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from live_translate.audio.sources import FileAudioSource
+from live_translate.events import AudioChunk, AudioStreamEnded
+from live_translate.profiles import PROFILES, with_overrides
+from tools.evaluate import chrf, wer, words
+
+
+class ProfileTests(unittest.TestCase):
+    def test_overrides_coerce_types_and_nest(self):
+        p = with_overrides(PROFILES["desktop-gpu"], ["asr_model=small", "asr_beam=5", "asr_context=true",
+                                                     "segmenter.silence_ms=500", "max_final_lag_s=3.5"])
+        self.assertEqual((p.asr_model, p.asr_beam, p.asr_context, p.segmenter.silence_ms, p.max_final_lag_s),
+                         ("small", 5, True, 500, 3.5))
+        self.assertEqual(PROFILES["desktop-gpu"].asr_beam, 2)  # original untouched
+
+    def test_bad_overrides_are_rejected(self):
+        for bad in (["nope=1"], ["asr_beam"], ["segmenter=1"], ["asr_context=maybe"], ["mt=google"],
+                    ["segmenter.neg_threshold=0.9"]):
+            with self.assertRaises(ValueError, msg=bad):
+                with_overrides(PROFILES["desktop-gpu"], bad)
+
+
+class EvaluateTests(unittest.TestCase):
+    def test_words_normalisation(self):
+        self.assertEqual(words("I'm   kinda NEW... “Really”?"), ["i'm", "kinda", "new", "really"])
+
+    def test_wer_counts(self):
+        r = wer("the cat sat on the mat", "the cat sat on mat today")
+        self.assertEqual((r["deletions"], r["insertions"], r["substitutions"]), (1, 1, 0))
+        self.assertAlmostEqual(r["wer"], 2 / 6)
+        self.assertEqual(wer("a b", "a b")["wer"], 0)
+
+    def test_chrf_bounds(self):
+        self.assertAlmostEqual(chrf("привет мир", "привет мир"), 100)
+        self.assertEqual(chrf("привет", ""), 0)
+        self.assertLess(chrf("кризис личности", "проблемы с личностью"), chrf("кризис личности", "кризис личностей"))
+
+
+class FileSourceTests(unittest.TestCase):
+    def test_reads_blocks_with_timestamps_then_eof(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "a.wav"
+            with wave.open(str(path), "wb") as writer:
+                writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                writer.writeframes(np.arange(4000, dtype="<i2").tobytes())
+            source = FileAudioSource(path, realtime=False)
+            source.start()
+            events = [source.queue.get(timeout=2) for _ in range(4)]
+            source.stop()
+            self.assertTrue(all(isinstance(e, AudioChunk) for e in events[:3]))
+            self.assertEqual([len(e.samples) for e in events[:3]], [1600, 1600, 800])
+            self.assertAlmostEqual(events[1].started_at - events[0].started_at, 0.1)
+            self.assertIsInstance(events[3], AudioStreamEnded)
+            self.assertTrue(events[3].source_finished)
+
+    def test_rejects_wrong_format(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "a.wav"
+            with wave.open(str(path), "wb") as writer:
+                writer.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                writer.writeframes(b"\0" * 400)
+            with self.assertRaises(ValueError):
+                FileAudioSource(path)
+
+
+class GpuParseTests(unittest.TestCase):
+    def test_parse_handles_missing_values(self):
+        from live_translate.metrics.gpu import parse
+        rows = parse("GPU-1, RTX, 4051, 37\nGPU-2, Other, [N/A], [N/A]\nbroken\n")
+        self.assertEqual(rows[0], {"uuid": "GPU-1", "name": "RTX", "memory_used_mib": 4051.0,
+                                   "utilization_percent": 37.0})
+        self.assertIsNone(rows[1]["memory_used_mib"])
+        self.assertEqual(len(rows), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
