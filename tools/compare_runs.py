@@ -68,6 +68,10 @@ def main(argv=None):
     row("model busy, % of processing time",
         [100 * (b.get("recognition", 0) + b.get("translation", 0)) / s["processing_s"]
          if s.get("processing_s") else None for b, s in zip(busy, summaries)])
+    if any("draft_translation" in b for b in busy):
+        row("draft translator busy, % (own device)",
+            [100 * b.get("draft_translation", 0) / s["processing_s"] if s.get("processing_s") else None
+             for b, s in zip(busy, summaries)])
 
     mismatched = {key for s in summaries for key in ("audio_sha256", "source_language", "target_language")
                   if s["metadata"].get(key) != summaries[0]["metadata"].get(key)}

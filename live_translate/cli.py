@@ -4,7 +4,7 @@ import sys
 import wave
 from dataclasses import replace
 
-from .engines import create_recognizer, create_translator
+from .engines import create_draft_translator, create_recognizer, create_translator
 from .events import Settings
 from .languages import flores
 from .profiles import PROFILES, as_dict, with_overrides
@@ -158,7 +158,9 @@ def main(argv=None):
     from .app import App
     app = App(profile, source, output, Settings(args.src, args.tgt),
               recognizer_factory=lambda: create_recognizer(profile),
-              translator_factory=lambda: create_translator(profile), metrics=metrics, sinks=sinks)
-    print(f"[profile] {profile.name}  mode={profile.mode}  asr={profile.asr_model}  mt={profile.mt}")
+              translator_factory=lambda: create_translator(profile),
+              draft_translator_factory=lambda: create_draft_translator(profile), metrics=metrics, sinks=sinks)
+    drafts = f"  drafts={profile.mt_draft}@{profile.mt_draft_device}" if profile.mt_draft else ""
+    print(f"[profile] {profile.name}  mode={profile.mode}  asr={profile.asr_model}  mt={profile.mt}{drafts}")
     app.run()
     return 0 if app.completed.is_set() or not args.audio_file else 1

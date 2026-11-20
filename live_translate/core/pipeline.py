@@ -32,6 +32,7 @@ from ..text.sentences import SentenceAssembler, join_words
 from .scheduler import Job, Scheduler
 
 RECOGNITION, TRANSLATION = "recognition", "translation"
+DRAFT_TRANSLATION = "draft_translation"   # drafts, when a separate translator does them
 DEPTH = {RECOGNITION: 1, TRANSLATION: 2}
 CACHE_SIZE = 128
 PROMPT_CHARS = 200
@@ -44,10 +45,14 @@ class BasePipeline:
                  on_detected: Callable[[str, Settings], None] | None = None,
                  on_finished: Callable[[], None] | None = None,
                  metrics=None, make_vad: Callable[[], Vad] | None = None,
+                 draft_translator: Translator | None = None,
                  clock: Callable[[], float] = time.monotonic):
         self.profile = profile
         self.recognizer = recognizer
         self.translator = translator
+        # Drafts may go to a cheaper translator (often on another lane, so
+        # they never wait behind recognition or finals). Finals never do.
+        self.draft_translator = draft_translator or translator
         self.metrics = metrics
         self._get_settings = get_settings
         self._on_subtitle = on_subtitle
@@ -55,10 +60,11 @@ class BasePipeline:
         self._on_finished = on_finished or (lambda: None)
         self._make_vad = make_vad or SileroVad
         self.scheduler = Scheduler(
-            dict.fromkeys([recognizer.device, translator.device]),
+            dict.fromkeys([recognizer.device, translator.device, self.draft_translator.device]),
             max_final_lag_s=profile.max_final_lag_s, max_draft_age_s=profile.max_draft_age_s,
             clock=clock, on_drop=self._dropped, on_start=self._started)
-        self._cache: OrderedDict = OrderedDict()   # touched only by the MT worker
+        self._cache: OrderedDict = OrderedDict()   # MT workers of up to two lanes
+        self._cache_lock = threading.Lock()
 
     def start_workers(self, stop: threading.Event, spawn: Callable[[str, Callable], None]) -> None:
         for lane in self.scheduler.lanes:
@@ -69,38 +75,55 @@ class BasePipeline:
 
     # --- translation (shared) -----------------------------------------------
 
-    def _submit_translation(self, phrase: Phrase, settings: Settings, recognition: Recognition) -> None:
-        run = partial(self._translate, phrase, settings, recognition)
-        if phrase.is_final:
-            self.scheduler.submit_final(self.translator.device, TRANSLATION, DEPTH[TRANSLATION], phrase, run)
-        else:
-            self.scheduler.offer_draft(self.translator.device, TRANSLATION, DEPTH[TRANSLATION], phrase, run)
+    def _translator_for(self, phrase: Phrase, source: str | None, target: str) -> Translator:
+        """Finals: the main translator. Drafts: the cheap one if it knows the pair
+        (OPUS-MT has one pair per model), otherwise the main one."""
+        if phrase.is_final or not self.draft_translator.supports(source, target):
+            return self.translator
+        return self.draft_translator
 
-    def _translate(self, phrase: Phrase, settings: Settings, recognition: Recognition) -> None:
-        if not self._current(TRANSLATION, phrase, settings):
+    def _submit_translation(self, phrase: Phrase, settings: Settings, recognition: Recognition) -> None:
+        translator = self._translator_for(phrase, recognition.language, settings.target_language)
+        run = partial(self._translate, phrase, settings, recognition, translator)
+        if phrase.is_final:
+            self.scheduler.submit_final(translator.device, TRANSLATION, DEPTH[TRANSLATION], phrase, run)
+        else:
+            # Same stage name for the scheduler even on another translator:
+            # a final translation must still supersede the waiting draft.
+            # (A draft finishing after its final is ignored by the display.)
+            self.scheduler.offer_draft(translator.device, TRANSLATION, DEPTH[TRANSLATION], phrase, run)
+
+    def _translate(self, phrase: Phrase, settings: Settings, recognition: Recognition,
+                   translator: Translator) -> None:
+        stage = TRANSLATION if translator is self.translator else DRAFT_TRANSLATION
+        if not self._current(stage, phrase, settings):
             return
         source, target = recognition.language, settings.target_language
         if source == target:
             self._emit(phrase, settings, recognition, recognition.text)
             return
-        if not self.translator.supports(source, target):
+        if not translator.supports(source, target):
             if self.metrics:
-                self.metrics.count("translation_unsupported")
+                self.metrics.count(stage + "_unsupported")
             self._emit(phrase, settings, recognition, None)
             return
-        key = (recognition.text, source, target)
-        text = self._cache.get(key)
+        # Per translator: a final must not reuse the draft model's wording.
+        key = (stage, recognition.text, source, target)
+        with self._cache_lock:
+            text = self._cache.get(key)
+            if text is not None:
+                self._cache.move_to_end(key)
         if text is not None:
-            self._cache.move_to_end(key)
             if self.metrics:
-                self.metrics.count("translation_cache_hits")
+                self.metrics.count(stage + "_cache_hits")
         else:
-            with self._measure(TRANSLATION, phrase):
-                text = self.translator.translate(recognition.text, source, target)
-            self._cache[key] = text
-            if len(self._cache) > CACHE_SIZE:
-                self._cache.popitem(last=False)
-        if self._current(TRANSLATION, phrase, settings):
+            with self._measure(stage, phrase):
+                text = translator.translate(recognition.text, source, target)
+            with self._cache_lock:
+                self._cache[key] = text
+                if len(self._cache) > CACHE_SIZE:
+                    self._cache.popitem(last=False)
+        if self._current(stage, phrase, settings):
             self._emit(phrase, settings, recognition, text or None)
 
     def _emit(self, phrase: Phrase, settings: Settings, recognition: Recognition, text: str | None) -> None:

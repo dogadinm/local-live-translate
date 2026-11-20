@@ -34,6 +34,7 @@ class App:
     def __init__(self, profile: Profile, source: AudioSource, output: Output, settings: Settings, *,
                  recognizer_factory: Callable[[], Recognizer],
                  translator_factory: Callable[[], Translator],
+                 draft_translator_factory: Callable[[], Translator | None] | None = None,
                  metrics=None, warmup: bool = True, make_vad: Callable | None = None,
                  sinks: list | None = None):
         self.profile = profile
@@ -46,6 +47,7 @@ class App:
         self._make_vad = make_vad  # None: Silero. Tests pass a deterministic stand-in.
         self._recognizer_factory = recognizer_factory
         self._translator_factory = translator_factory
+        self._draft_translator_factory = draft_translator_factory
         self._settings = settings
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -127,11 +129,25 @@ class App:
         with self._measure("load_translation"):
             translator = self._translator_factory()
         self._engines.append(translator)
+        draft_translator = None
+        if self._draft_translator_factory is not None and not self._stop.is_set():
+            self.output.status("Loading draft translation…")
+            try:
+                with self._measure("load_draft_translation"):
+                    draft_translator = self._draft_translator_factory()
+            except RuntimeError as exc:  # e.g. model not downloaded: drafts are optional
+                print(f"[mt] draft translator not loaded, drafts use the main one: {exc}")
+            if draft_translator is not None:
+                self._engines.append(draft_translator)
         if self.metrics:
-            self.metrics.add_metadata(recognizer=recognizer.describe(), translator=translator.describe())
+            self.metrics.add_metadata(recognizer=recognizer.describe(), translator=translator.describe(),
+                                      draft_translator=draft_translator.describe() if draft_translator else None)
         if self.warmup:
-            for label, stage, engine in (("speech recognition", "warmup_recognition", recognizer),
-                                         ("translation", "warmup_translation", translator)):
+            engines = [("speech recognition", "warmup_recognition", recognizer),
+                       ("translation", "warmup_translation", translator)]
+            if draft_translator is not None:
+                engines.append(("draft translation", "warmup_draft_translation", draft_translator))
+            for label, stage, engine in engines:
                 if self._stop.is_set():
                     return
                 self.output.status(f"Warming up {label}…")
@@ -140,7 +156,7 @@ class App:
         self.pipeline = create_pipeline(self.profile, recognizer, translator, get_settings=self.settings,
                                         on_subtitle=self._show, on_detected=self._detected,
                                         on_finished=self._finished, metrics=self.metrics,
-                                        make_vad=self._make_vad)
+                                        make_vad=self._make_vad, draft_translator=draft_translator)
         if self._stop.is_set():
             return
         self.output.status("Listening…")

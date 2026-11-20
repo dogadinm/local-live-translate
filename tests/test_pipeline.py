@@ -22,7 +22,8 @@ TWO_PHRASES = np.concatenate([silence(0.5), speech(2.5), silence(1), speech(1.5)
 
 
 class Harness:
-    def __init__(self, profile=PROFILE, recognizer=None, translator=None, settings=Settings("en", "ru")):
+    def __init__(self, profile=PROFILE, recognizer=None, translator=None, settings=Settings("en", "ru"),
+                 draft_translator=None):
         self.settings = settings
         self.subtitles = Collector()
         self.finished = threading.Event()
@@ -30,7 +31,8 @@ class Harness:
         self.translator = translator or FakeTranslator()
         self.pipeline = PhrasePipeline(profile, self.recognizer, self.translator,
                                  get_settings=lambda: self.settings, on_subtitle=self.subtitles,
-                                 on_finished=self.finished.set, make_vad=LoudnessVad, clock=lambda: 0.0)
+                                 on_finished=self.finished.set, make_vad=LoudnessVad, clock=lambda: 0.0,
+                                 draft_translator=draft_translator)
 
     def feed(self, audio, stream_id="s1", run_between=False):
         for chunk in chunks(audio, stream_id=stream_id):
@@ -137,6 +139,42 @@ class PipelineTests(unittest.TestCase):
         h.feed(np.concatenate([speech(1.5), silence(1)]))
         h.run()
         self.assertEqual(len(h.subtitles.finals()), 1)
+
+    def test_drafts_use_the_draft_translator_on_its_own_lane(self):
+        main, cheap = FakeTranslator(device="cuda"), FakeTranslator(device="cpu")
+        h = Harness(recognizer=FakeRecognizer(device="cuda"), translator=main, draft_translator=cheap)
+        self.assertEqual(h.pipeline.scheduler.lanes, ["cuda", "cpu"])
+        h.feed(TWO_PHRASES, run_between=True)
+        h.end()
+        h.run()
+        self.assertTrue(cheap.calls)
+        drafts = [s for s in h.subtitles.items if not s.phrase.is_final]
+        self.assertTrue(drafts and all(s.text is not None for s in drafts))
+        # Finals went to the main translator although the cheap one had already
+        # translated the same text (the cache is per translator); the second
+        # final, same text again, is a cache hit of the main translator.
+        self.assertIn(("hello world", "en", "ru"), cheap.calls)
+        self.assertEqual(main.calls, [("hello world", "en", "ru")])
+        self.assertEqual(len(h.subtitles.finals()), 2)
+
+    def test_final_supersedes_waiting_draft_on_another_lane(self):
+        from live_translate.events import Phrase, Recognition
+        main, cheap = FakeTranslator(device="cuda"), FakeTranslator(device="cpu")
+        h = Harness(recognizer=FakeRecognizer(device="cuda"), translator=main, draft_translator=cheap)
+        recognition = Recognition("hello world", "en", "en")
+        h.pipeline._submit_translation(Phrase(1, 1, False, 0.0, 1.0), h.settings, recognition)
+        h.pipeline._submit_translation(Phrase(1, 2, True, 0.0, 1.5), h.settings, recognition)
+        h.run()
+        self.assertEqual(cheap.calls, [])
+        self.assertEqual([s.phrase.is_final for s in h.subtitles.items], [True])
+
+    def test_draft_translator_without_the_pair_falls_back_to_main(self):
+        main, cheap = FakeTranslator(device="cuda"), FakeTranslator(device="cpu", pairs={("en", "de")})
+        h = Harness(recognizer=FakeRecognizer(device="cuda"), translator=main, draft_translator=cheap)
+        h.feed(TWO_PHRASES, run_between=True)
+        drafts = [s for s in h.subtitles.items if not s.phrase.is_final]
+        self.assertTrue(drafts and all(s.text == "ru:HELLO WORLD" for s in drafts))
+        self.assertEqual(cheap.calls, [])
 
     def test_new_stream_finishes_old_phrase(self):
         h = Harness(profile=replace(PROFILE, segmenter=SegmenterConfig(draft_every_ms=0)))

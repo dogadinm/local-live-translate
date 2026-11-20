@@ -161,6 +161,18 @@ class TranslatorSwitchTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # llm without a model is still an error
             with_overrides(PROFILES["laptop-cpu"], ["mt=llm"])
 
+    def test_draft_translator_setting(self):
+        from live_translate.engines import create_draft_translator
+        base = with_overrides(PROFILES["desktop-gpu"], ["mt_draft=opus", "mt_draft_model=some/dir"])
+        self.assertEqual(with_overrides(base, ["mt_draft=nllb"]).mt_draft_model, "")
+        self.assertEqual(with_overrides(base, ["mt_draft="]).mt_draft, "")
+        for bad in (["mt_draft=google"], ["mt_draft=llm"]):
+            with self.assertRaises(ValueError):
+                with_overrides(base, bad)
+        # No separate translator when drafts use mt or are not translated at all.
+        self.assertIsNone(create_draft_translator(with_overrides(base, ["mt_draft="])))
+        self.assertIsNone(create_draft_translator(with_overrides(base, ["translate_drafts=false"])))
+
     def test_auto_prompt_mode_follows_the_catalog(self):
         from live_translate.mt.llm_catalog import MODELS
         self.assertEqual(MODELS["hy-mt2-7b"].prompt_mode, "plain")

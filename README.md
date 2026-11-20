@@ -80,6 +80,27 @@ prompt (no file for the pair = no glossary). Without it, models misread game
 slang ("tanking" became "deliberate losing", "kick him" became "swat him").
 One translation per term: models copy anything extra into the subtitle.
 
+**Draft translator** (`mt_draft`). Drafts are replaced within a second, so
+`desktop-gpu` translates them with OPUS-MT on the CPU and keeps the LLM for
+finished sentences. Measured on `benchmark.wav` (Hy-MT2-7B; TranslateGemma-12B
+in brackets):
+
+| | LLM translates drafts too | OPUS translates drafts |
+|---|---|---|
+| models busy on the GPU | 53% (59%) | 26% (30%) |
+| GPU utilisation, median | 48% (65%) | 2% (0%) |
+| draft on screen after its audio | 0.59 s | 0.27 s |
+| first subtitle after speech starts | 1.95 s | 1.64 s |
+| finished sentence after speech ends | 1.74 s | 2.06 s |
+| chrF of the finals | 61.6 (62.9) | 61.6 (62.6) |
+| CPU, % of one core / RAM | 12% / 760 MB | 37% / 860 MB |
+
+Finals come 0.3 s later because they no longer reuse an LLM translation of
+the last draft. VRAM does not change. OPUS-MT knows one pair (en->ru); for
+other pairs drafts use the main translator as before. `--set mt_draft=nllb`
+covers every pair but took 0.44 s per draft and 1.3 CPU cores;
+`--set mt_draft=` turns the split off.
+
 **Prompt mode** (`mt_prompt`): `auto` uses what measured best per model;
 `subtitle` tells the model to keep swearing at the source's strength and not
 to complete unfinished sentences. It stops TranslateGemma from censoring, but

@@ -86,6 +86,13 @@ class Profile:
     mt_beam: int = 2
     mt_cpu_threads: int = 4
 
+    # Drafts are replaced within a second, so a big model translating them
+    # mostly heats the GPU. mt_draft names a second, cheap translator for
+    # drafts only ("" = drafts use `mt` too); finals always use `mt`.
+    mt_draft: str = ""                  # "" | nllb | opus | llm
+    mt_draft_model: str = ""            # like mt_model, for mt_draft
+    mt_draft_device: str = "cpu"        # cpu keeps the GPU for recognition and finals
+
     translate_drafts: bool = True       # False: drafts show the recognised text
     max_final_lag_s: float = 10.0       # finals that waited this long in the queue are skipped
     max_draft_age_s: float = 1.5        # drafts whose audio is this old are skipped
@@ -98,6 +105,11 @@ class Profile:
             raise ValueError(f"Unknown recogniser {self.asr!r}. Available: {', '.join(RECOGNIZERS)}")
         if self.mt not in TRANSLATORS:
             raise ValueError(f"Unknown translator {self.mt!r}. Available: {', '.join(TRANSLATORS)}")
+        if self.mt_draft and self.mt_draft not in TRANSLATORS:
+            raise ValueError(f"Unknown draft translator {self.mt_draft!r}. "
+                             f"Available: {', '.join(TRANSLATORS)} (or empty: same as mt)")
+        if self.mt_draft == "llm" and not self.mt_draft_model:
+            raise ValueError("mt_draft=llm needs mt_draft_model=<key>")
         if self.mt_prompt not in ("auto", "plain", "subtitle"):
             raise ValueError("mt_prompt must be auto, plain or subtitle")
         if self.mt == "llm" and not self.mt_model:
@@ -116,7 +128,11 @@ PROFILES = {
     # 8.5 GB VRAM for the whole card, models busy 54%, first subtitle 2.0 s.
     # TranslateGemma-12B scored 62.4 but needs 11.5 GB: --set mt_model=translategemma-12b.
     # Stream vs phrases: WER 2.8% -> 2.1%. Add --set mt_glossary=gaming for games.
-    "desktop-gpu": Profile(name="desktop-gpu", mode="stream", mt="llm", mt_model="hy-mt2-7b"),
+    # Drafts via OPUS-MT on the CPU (en->ru; other pairs fall back to the LLM):
+    # models busy 54% -> 26%, drafts 0.6 -> 0.3 s, first subtitle 1.95 -> 1.63 s,
+    # same chrF; finals 0.33 s later (they no longer reuse the LLM's draft).
+    "desktop-gpu": Profile(name="desktop-gpu", mode="stream", mt="llm", mt_model="hy-mt2-7b",
+                           mt_draft="opus"),
     # No usable GPU: a small Whisper, fewer drafts, drafts not translated.
     # Phrases, not stream, for now: on a Ryzen 7 5700X stream mode was better
     # (WER 6.4% -> 5.3%, chrF 52.6 -> 56.3) but kept the CPU 99% busy, with
@@ -165,8 +181,9 @@ def with_overrides(profile: Profile, assignments: list[str]) -> Profile:
         _assign(profile, values, key.strip().split("."), raw.strip())
     # mt_model means different things per translator (a directory, a catalog
     # key): switching translator without naming a model selects its default.
-    if "mt" in assigned and "mt_model" not in assigned and values["mt"] != profile.mt:
-        values["mt_model"] = ""
+    for engine, model in (("mt", "mt_model"), ("mt_draft", "mt_draft_model")):
+        if engine in assigned and model not in assigned and values[engine] != getattr(profile, engine):
+            values[model] = ""
     return _build(type(profile), profile, values)
 
 
