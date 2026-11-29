@@ -1,0 +1,4 @@
+# Only for one-off tools in tools/, not needed to run the app.
+-r requirements.txt
+transformers==5.16.1     # tools.convert_nllb (also needs torch while converting)
+av==17.1.0               # tools.convert_audio

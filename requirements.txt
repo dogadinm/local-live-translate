@@ -1,11 +1,11 @@
+# Runtime. Both models run on CTranslate2 (C++); no torch, no transformers.
 faster-whisper==1.2.1
 ctranslate2==4.8.1
-# CUDA 12 cuBLAS runtime; device.py registers its DLL directory on Windows.
+# CUDA 12 cuBLAS runtime; live_translate/devices.py registers its DLL directory.
 nvidia-cublas-cu12==12.6.4.1; sys_platform == "win32"
-transformers==5.16.1
-tokenizers==0.23.1
-sentencepiece==0.2.2
-huggingface_hub==1.29.0
+onnxruntime==1.23.2      # Silero VAD
+tokenizers==0.23.1       # NLLB tokenizer (tokenizer.json)
+sentencepiece==0.2.2     # OPUS-MT tokenizer
 numpy==2.2.6
 
 # WASAPI loopback: captures whatever is playing on the PC
